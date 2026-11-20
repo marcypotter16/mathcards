@@ -172,6 +172,7 @@ class RingElementCard[T](BaseCard):
             base_element_ser    = serialize_element(self.base_value),
             current_element_ser = serialize_element(self.current_value),
             ring_ser            = serialize_ring(self.ring),
+            is_playable         = self.is_playable
         )
 
     def apply(self, sd: ElementCardSer) -> None:

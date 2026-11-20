@@ -27,7 +27,8 @@ class MatchManager:
 
         # Run the same view reconciliation used after actions so card playability
         # reflects the initial category before the first player action.
-        self.renderer.sync(GameView.to_view(self.gs.serialize(), self.me))
+        self.gw = GameView.to_view(self.gs, self.me)
+        self.renderer.sync(self.gw)
 
     def _handle_card_to_gy(self, action: CardToDiscardPileAction):
         c = self.gs.cards[action.card_id]
@@ -50,7 +51,7 @@ class MatchManager:
         """Called by the UI (e.g. DeckManager) when the player wants to do something."""
         
         # 1. Local validation (instant feedback)
-        ok, reason = action.can_apply(self.gs)
+        ok, reason = action.can_apply(self.gw)
         if not ok:
             Printer.print(f"Action rejected: {reason}")
             if type(action) in { PlayCardToSlotAction, PlayOpCardAction, PlaySpellCardAction, CardRingConverted }:
@@ -87,7 +88,7 @@ class MatchManager:
             )
         else:
             action.apply(self.gs)
-        self.renderer.sync(GameView.to_view(self.gs.serialize(), action.player_id), action)
+        self.renderer.sync(GameView.to_view(self.gs, action.player_id), action)
 
 
     def update(self, dt: float):

@@ -118,8 +118,8 @@ def make_board_with_cards():
         2: RingElementCard(GAME, ZZ(), ZZ().one, card_id=2),
     }
     # Using the new ID-based insert
-    b.insert_card(cards[1].card_id, (0, 0))
-    b.insert_card(cards[2].card_id, (0, 1))
+    b.insert_card(cards[1].card_id, 0)
+    b.insert_card(cards[2].card_id, 1)
     return b, cards
 
 
@@ -134,7 +134,7 @@ def test_board_roundtrip():
 def test_board_insert_occupied():
     b, cards = make_board_with_cards()
     try:
-        b.insert_card(cards[1].card_id, (0, 0))
+        b.insert_card(cards[1].card_id, 0)
     except Board.SlotOccupiedError:
         return
     assert False, "expected SlotOccupiedError"
@@ -160,7 +160,7 @@ def make_game_state(game: StateManager | None = None) -> GameState:
     # Only put cards in the deck that aren't already on the board or in the hand
     p1.deck.cards = [i for i in cards.keys() if i < 10 and i not in (1, 2, 3)]
     
-    p1.board.insert_card(cards[1].card_id, (0, 0))
+    p1.board.insert_card(cards[1].card_id, 0)
     p1.hand.insert_card(cards[3].card_id)
     p1.hand.insert_card(cards[2].card_id)
 
@@ -243,7 +243,7 @@ def test_action_replay():
     gs = make_game_state()
     actions = [
         DrawCardAction(player_id="p1"),
-        PlayCardToSlotAction(player_id="p1", card_id=2, coords=(0, 0)),
+        PlayCardToSlotAction(player_id="p1", card_id=2, slot_n=0),
         EndTurnAction(player_id="p1"),
         DrawCardAction(player_id="p2")
     ]

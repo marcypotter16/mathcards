@@ -87,7 +87,7 @@ class CardManager(Entity):
             if is_hovered_this_frame and not card.state._last_frame_hovered:
                 card.state.started_hovering = True
                 self._hovered_card = card
-                self.bring_card_above_others(card)
+                # self.bring_card_above_others(card)
                 # print(f"Started hovering: {card}")
 
             elif not is_hovered_this_frame and card.state._last_frame_hovered:
@@ -95,7 +95,7 @@ class CardManager(Entity):
                 if self._hovered_card == card:
                     self._hovered_card = None
                     self._needs_sorting = True
-                    self.undo_card_above_others(card)
+                    # self.undo_card_above_others(card)
                 # print(f"Ended hovering: {card}")
 
             if mouse_down and (is_hovered_this_frame or card.state._last_frame_dragged):

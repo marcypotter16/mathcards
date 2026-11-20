@@ -8,13 +8,17 @@ from typing import TYPE_CHECKING, Any, Protocol
 import pyray as rl
 
 from draw_debug import arm_draw_trace, draw_debug
+from entities.board import Board
 from entities.card.base import BaseCard, CardId
+from entities.card.eor_card import RingElementCard
+from entities.card.op_card import OperatorCard, OperatorType
 from entities.printer import Printer
+from mathematics.base import Category
 from mathematics.serialization import deserialize_ring
 
 if TYPE_CHECKING:
     from entities.discard_pile import DiscardPile
-    from entities.game_manager.dataclasses import GameState, PlayerId
+    from entities.game_manager.dataclasses import GameState, GameView, PlayerId
 from entities.game_manager.events import EVENT_BUS
 from mathematics.vector import Vector2
 
@@ -31,7 +35,7 @@ class ActionType(StrEnum):
 
 @dataclass(frozen=True)
 class Action(Protocol):
-    def can_apply(self, gs: GameState) -> tuple[bool, str | None]:
+    def can_apply(self, gs: GameView) -> tuple[bool, str | None]:
         return True, None
     
     def apply(self, gs: GameState) -> None:
@@ -41,25 +45,34 @@ class Action(Protocol):
 class PlayCardToSlotAction:
     player_id:              PlayerId
     card_id:                CardId
-    coords:                 tuple[int, int]
+    slot_n:                 int
 
-    def can_apply(self, game: GameState) -> tuple[bool, str | None]:
+    def can_apply(self, game: GameView) -> tuple[bool, str | None]:
         """Return (True, None) if legal, else (False, reason)."""
         if self.player_id != game.turn:
             return False, "not your turn"
         if self.card_id not in game.cards:
             return False, f"unknown card {self.card_id}"
-        if self.card_id not in game.players[self.player_id].hand:
-            return False, "card not in hand"
+        # if self.card_id not in game.players[self.player_id].hand:
+        #     return False, "card not in hand"
         if game.n_actions_left <= 0:
             return False, "no actions left"
-        if not game.cards[self.card_id].is_slottable:
+        if not 0 <= self.slot_n < Board.N_SLOTS:
+            return False, f"slot index {self.slot_n} is out of range"
+        c = game.cards[self.card_id]
+        if not isinstance(c, RingElementCard):
             return False, "card is not slottable (for now just ring elements are slottable)"
+        r1 = game.active_ring
+        r2 = c.ring
+        if r1 != r2:
+            return False, f"active ring {r1} does not match card ring {r2}"
+        if game.players[self.player_id].board[self.slot_n] is not None:
+            return False, "slot is already occupied"
         return True, None
 
     def apply(self, game: GameState) -> None:
         """Apply unconditionally. Caller must have checked can_apply."""
-        game.boards[self.player_id].grid[f"{self.coords[0]},{self.coords[1]}"] = self.card_id
+        game.boards[self.player_id].grid[self.slot_n] = self.card_id
         game.players[self.player_id].hand.cards.remove(self.card_id)
         game.n_actions_left -= 1
         # game.apply_after_action()
@@ -79,13 +92,17 @@ class CardToDiscardPileAction:
 class PlayOpCardAction(Action):
     player_id:  PlayerId
     card_id:    CardId
-    arguments:  list[CardId]
+    targets:    list[CardId]
 
-    def can_apply(self, gs: GameState) -> tuple[bool, str | None]:
+    def can_apply(self, gs: GameView) -> tuple[bool, str | None]:
         if self.player_id != gs.turn:
             return False, "not your turn"
         if gs.n_actions_left <= 0:
             return False, "no actions left"
+        card = gs.cards[self.card_id]
+        assert isinstance(card, OperatorCard)
+        if gs.active_category != Category.CRing and card.op_type in { OperatorType.MUL, OperatorType.INVERT }:
+            return False, "can't multiply or invert when multiplication does not exist"
         return True, None
 
     def apply(self, gs: GameState) -> None:
@@ -96,18 +113,13 @@ class PlayOpCardAction(Action):
         me.discard.cards.append(self.card_id)
         EVENT_BUS.emit(CardToDiscardPileAction(self.player_id, self.card_id))
 
-        for cid in self.arguments:
-            for row in range(me.board.N_ROWS):
-                for col in range(me.board.N_COLS):
-                    key = f"{row},{col}"
-                    if me.board.grid.get(key) == cid:
-                        me.board.grid[key] = None
-                        me.discard.cards.append(cid)
-                        EVENT_BUS.emit(CardToDiscardPileAction(self.player_id, cid))
-                        break
-                else:
-                    continue
-                break
+        for cid in self.targets:
+            for slot_n, board_cid in me.board.grid.items():
+                if board_cid == cid:
+                    me.board.grid[slot_n] = None
+                    me.discard.cards.append(cid)
+                    EVENT_BUS.emit(CardToDiscardPileAction(self.player_id, cid))
+                    break
 
         gs.n_actions_left -= 1            
         # TODO: ora come ora vanno nel mio cimitero anche le carte dell' avversario!!
@@ -119,31 +131,32 @@ class PlaySpellCardAction(Action):
     card_id:    CardId
     targets:    list[CardId]
 
-    def can_apply(self, gs: GameState) -> tuple[bool, str | None]:
-        if self.player_id != gs.turn:
+    def can_apply(self, gw: GameView) -> tuple[bool, str | None]:
+        if self.player_id != gw.turn:
             return False, "not your turn"
-        if gs.n_actions_left <= 0:
+        if gw.n_actions_left <= 0:
             return False, "no actions left"
-        if self.card_id not in gs.players[self.player_id].hand.cards:
-            return False, "card not in hand"
+        # if self.card_id not in gs.players[self.player_id].hand.cards:
+        #     return False, "card not in hand"
 
-        spell_card = gs.cards[self.card_id]
+        spell_card = gw.cards[self.card_id]
         spell = getattr(spell_card, "spell", None)
         assert spell is not None
-        from spell_db import SPELL_ACTIONS
+        from spell_db import SPELL_DATA
 
-        handler = SPELL_ACTIONS.get(spell)
+        handler = SPELL_DATA.get(spell)
         if handler is None:
             return False, f"unknown spell: {spell}"
-        return handler["can_apply"](gs, self.targets, self.player_id)
+        return handler["can_apply"](gw, self.targets, self.player_id)
 
     def apply(self, gs: GameState) -> None:
         me = gs.players[self.player_id]
         spell_card = gs.cards[self.card_id]
         spell = getattr(spell_card, "spell", None)
-        from spell_db import SPELL_ACTIONS
+        assert spell is not None
+        from spell_db import SPELL_DATA
 
-        handler = SPELL_ACTIONS.get(spell)
+        handler = SPELL_DATA.get(spell)
         if handler is None:
             reason = f"unknown spell: {spell}"
             Printer.print(reason, color=rl.RED)
@@ -152,7 +165,7 @@ class PlaySpellCardAction(Action):
         try:
             # Resolve first so a failed effect leaves hand, board, and discard intact.
             handler["action"](gs, self.targets, self.player_id)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             Printer.print(str(error), color=rl.RED)
             EVENT_BUS.emit(CardShouldSnapBack(spell_card, reason=str(error)))
             return
@@ -216,10 +229,10 @@ class DrawCardAction(Action):
     player_id:              PlayerId
     amount:                 int         = 1
 
-    def can_apply(self, gs: GameState) -> tuple[bool, str | None]:
-        deck = gs.players[self.player_id].deck
-        if not deck.can_draw(self.amount):
-            return False, f"Deck has {deck.size} cards, trying to draw {self.amount}."
+    def can_apply(self, gs: GameView) -> tuple[bool, str | None]:
+        size = gs.players[self.player_id].deck_size
+        if size < self.amount:
+            return False, f"Deck has {size} cards, trying to draw {self.amount}."
         if gs.turn != self.player_id:
             return False, "Can't draw outside my turn."
         if gs.n_actions_left <= 0:
@@ -282,11 +295,13 @@ class AttackTargetAction(Action):
 
 type GameAction = (
     PlayCardToSlotAction
+    | PlaySpellCardAction
+    | PlayOpCardAction
     | DrawCardAction
     | DiscardToDrawAction
     | EndTurnAction
     | ChangeRingAction
-    | AttackTargetAction
+    # | AttackTargetAction
 )
 
 @dataclass(frozen=True)
@@ -321,7 +336,11 @@ _ACTION_FACTORIES: dict[ActionType, Callable[[dict], GameAction]] = {
     ActionType.PLAY_CARD_FROM_HAND: lambda d: PlayCardToSlotAction(
                                         player_id=d["player_id"],
                                         card_id=int(d["card_id"]),
-                                        coords=tuple(d) # TODO
+                                        slot_n=(
+                                            int(d["slot_n"])
+                                            if "slot_n" in d
+                                            else int(d["coords"][1])
+                                        ),
                                     ),
     ActionType.DRAW_CARD:      lambda d: DrawCardAction(player_id=d["player_id"]),
 }

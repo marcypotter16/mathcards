@@ -47,7 +47,7 @@ class PlayerState:
 @dataclass
 class PlayerStateSer:
     id:                 str
-    board:              dict[str, CardId | None]
+    board:              dict[int, CardId | None]
     hand:               list[CardId]
     deck:               list[CardId]
     discard:            list[CardId]
@@ -59,7 +59,7 @@ class PlayerStateSer:
     def from_dict(cls, d: dict) -> PlayerStateSer:
         return cls(
             id=d["id"],
-            board={k: (None if v is None else int(v)) for k, v in d["board"].items()},
+            board={Board.slot_n_from_key(k): (None if v is None else int(v)) for k, v in d["board"].items()},
             hand=[int(cid) for cid in d["hand"]],
             deck=[int(cid) for cid in d["deck"]],
             discard=[int(cid) for cid in d["discard"]],
@@ -72,22 +72,23 @@ class PlayerView:
     viewer:             PlayerId
     board:              Board
     hand_size:          int
-    hand:               list[CardId] | None     # full cards only for me!
+    hand:               Hand | None     # full cards only for me!
     deck_size:          int
     discard:            DiscardPile             # public
     money:              float
-    items:              list[ItemSer]
+    items:              list[Item]
 
     @staticmethod
-    def to_view(pss: PlayerStateSer, viewer: PlayerId) -> PlayerView:
-        is_me = viewer == pss.id # view full details only if I am the player in question
+    def to_view(ps: PlayerState, viewer: PlayerId) -> PlayerView:
+        is_me = viewer == ps.id # view full details only if I am the player in question
+        print(ps.deck)
         return PlayerView(
-            viewer      = pss.id,
-            board       = Board.deserialize(pss.board),
-            hand_size   = len(pss.hand),
-            hand        = pss.hand if is_me else None,
-            deck_size   = len(pss.deck),
-            discard     = DiscardPile.deserialize(pss.discard),
-            money       = pss.money,
-            items       = pss.items
+            viewer      = ps.id,
+            board       = ps.board,
+            hand_size   = len(ps.hand),
+            hand        = ps.hand if is_me else None,
+            deck_size   = len(ps.deck),
+            discard     = ps.discard,
+            money       = ps.money,
+            items       = ps.items
         )

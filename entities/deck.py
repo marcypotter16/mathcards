@@ -1,4 +1,4 @@
-from entities.card.base import BaseCard, CardId
+from entities.card.base import CardId
 
 
 class Deck:
@@ -29,5 +29,8 @@ class Deck:
         d = cls()
         d.cards = ds
         return d
+
+    def __len__(self):
+        return len(self.cards)
 
     

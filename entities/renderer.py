@@ -185,6 +185,7 @@ class GameViewRenderer(Entity):
                 slot.highlighted = False
 
     def update(self, dt: float):
+        print(self.gw.legal_actions(), "\n")
         if self.resolving_card:
             print(self.resolving_card.state.is_hovered)
             # self.resolving_card.update(dt)

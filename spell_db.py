@@ -1,5 +1,7 @@
+from __future__ import annotations
+
 from collections.abc import Callable
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from entities.card.eor_card import RingElementCard
 from entities.game_manager.actions import ChangeRingAction
@@ -11,7 +13,7 @@ from mathematics.serialization import serialize_ring
 
 if TYPE_CHECKING:
     from entities.card.base import CardId
-    from entities.game_manager.dataclasses import GameState
+    from entities.game_manager.dataclasses import GameState, GameView
 
 
 def localize_action(gs: GameState, targets: list[CardId], actor: PlayerId):
@@ -24,7 +26,7 @@ def localize_action(gs: GameState, targets: list[CardId], actor: PlayerId):
     gs.active_ring = LocalizationElement(gs.active_ring, card.current_value)
     EVENT_BUS.emit(ChangeRingAction(actor, serialize_ring(gs.active_ring)))
 
-def can_apply_localize(gs: GameState, targets: list[CardId], actor: PlayerId) -> tuple[bool, str | None]:
+def can_apply_localize(gs: GameView, targets: list[CardId], actor: PlayerId) -> tuple[bool, str | None]:
     if gs.active_category not in { Category.CRing }:
         return False, "localization requires CRing category"
     if len(targets) != 1:
@@ -32,9 +34,9 @@ def can_apply_localize(gs: GameState, targets: list[CardId], actor: PlayerId) ->
     target_card = gs.cards[targets[0]]
     if not hasattr(target_card, "current_value"):
         return False, "localize target must be a ring element card"
-    if not gs.active_ring.validate_element(target_card.current_value):
+    if not gs.active_ring.validate_element(target_card.current_value): # type: ignore
         return False, (
-            f"{target_card.current_value} is not an element of "
+            f"{target_card.current_value} is not an element of " # type: ignore
             f"{gs.active_ring}"
         )
     return True, None
@@ -42,28 +44,31 @@ def can_apply_localize(gs: GameState, targets: list[CardId], actor: PlayerId) ->
 def category_cring_action(gs: GameState, targets: list[CardId], actor: PlayerId):
     gs.active_category = Category.CRing
 
-def can_apply_category_cring(gs: GameState, targets: list[CardId], actor: PlayerId) -> tuple[bool, str | None]:
+def can_apply_category_cring(gs: GameView, targets: list[CardId], actor: PlayerId) -> tuple[bool, str | None]:
     return True, None
 
 
 # Define type aliases for readability
 type ActionFn = Callable[[GameState, list[CardId], PlayerId], None]
-type CanApplyFn = Callable[[GameState, list[CardId], PlayerId], tuple[bool, str | None]]
+type CanApplyFn = Callable[[Any, list[CardId], PlayerId], tuple[bool, str | None]]
 
 # Define the exact structure of the inner dictionary
 class SpellHandler(TypedDict):
-    action: ActionFn
-    can_apply: CanApplyFn
+    action:     ActionFn
+    can_apply:  CanApplyFn
+    arity:      int | Literal["n-ary"]
 
 # Use it in your main dictionary
-SPELL_ACTIONS: dict[str, SpellHandler] = {
+SPELL_DATA: dict[str, SpellHandler] = {
     "localize": {
-        "action": localize_action,
-        "can_apply": can_apply_localize,
+        "action":       localize_action,
+        "can_apply":    can_apply_localize,
+        "arity":        1
     },
     "category cring": {
-        "action": category_cring_action,
-        "can_apply": can_apply_category_cring
+        "action":       category_cring_action,
+        "can_apply":    can_apply_category_cring,
+        "arity":        0
     }
 }
 

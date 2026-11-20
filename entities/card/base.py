@@ -25,6 +25,7 @@ class ElementCardSer:
     base_element_ser:       dict[str, Any]
     current_element_ser:    dict[str, Any]
     ring_ser:               dict[str, Any]
+    is_playable:            bool
     card_type:              Literal[CardType.ELEMENT] = CardType.ELEMENT  
 
 @dataclass(frozen=True)
@@ -32,12 +33,15 @@ class OperatorCardSer:
     id:                     int
     operator:               str
     arity:                  int | Literal["n-ary"]
+    is_playable:            bool
     card_type:              Literal[CardType.OPERATOR] = CardType.OPERATOR
 
 @dataclass(frozen=True)
 class SpellCardSer:
     id:                     int
     spell:                  str
+    arity:                  int | Literal["n-ary"]
+    is_playable:            bool
     card_type:              Literal[CardType.SPELL] = CardType.SPELL
 
 type CardSer                = ElementCardSer | OperatorCardSer | SpellCardSer

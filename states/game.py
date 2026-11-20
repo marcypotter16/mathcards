@@ -19,7 +19,7 @@ class MatchState(State):
         gs = make_game_state2(game)
         gss = gs.serialize()
         viewer = "p1" # p2
-        gw = GameView.to_view(gss, viewer)
+        gw = GameView.to_view(gs, viewer)
         gwr = GameViewRenderer(gw, game, gs.cards)
         self.var = MatchManager(game, gs, gwr)
         # self.var = PlaceholderCard(Vector2(500, 500))

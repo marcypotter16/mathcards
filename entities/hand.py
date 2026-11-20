@@ -1,5 +1,6 @@
 from entities.card.base import CardId
 
+
 class Hand:
     def __init__(self) -> None:
         super().__init__()
@@ -22,3 +23,12 @@ class Hand:
 
     def __contains__(self, item: CardId):
         return item in self.cards
+
+    def __iter__(self):
+        return iter(self.cards)
+
+    def __len__(self):
+        return len(self.cards)
+
+    def __getitem__(self, key):
+        return self.cards[key]

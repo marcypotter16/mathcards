@@ -1,5 +1,5 @@
 from enum import StrEnum
-from typing import Literal
+from typing import ClassVar, Literal
 
 import pyray as rl
 
@@ -44,17 +44,17 @@ def get_contrast_color(bg: rl.Color) -> rl.Color:
 class OperatorCard(BaseCard):
     """An operator card, like "+", "-", and so on."""
 
-    OPT2TYPST:  dict[OperatorType, str] = {
-        OperatorType.ADD: "$+$",
-        OperatorType.SUB: "$-$",
-        OperatorType.MUL: "$dot.c$",
-        OperatorType.INVERT: "$square^(-1)$"
+    OPT2TYPST:  ClassVar[dict[OperatorType, str]] = {
+        OperatorType.ADD:       "$+$",
+        OperatorType.SUB:       "$-$",
+        OperatorType.MUL:       "$dot.c$",
+        OperatorType.INVERT:    "$square^(-1)$"
     }
-    ARITY:      dict[OperatorType, Literal['n-ary'] | int] = {
-        OperatorType.ADD: 'n-ary',
-        OperatorType.SUB: 'n-ary',
-        OperatorType.MUL: 'n-ary',
-        OperatorType.INVERT: 1
+    ARITY:      ClassVar[dict[OperatorType, Literal['n-ary'] | int]] = {
+        OperatorType.ADD:       'n-ary',
+        OperatorType.SUB:       2,
+        OperatorType.MUL:       'n-ary',
+        OperatorType.INVERT:    1
     }
     
     # --- Vertical Layout to match EORCard ---
@@ -67,6 +67,7 @@ class OperatorCard(BaseCard):
         ppi                                     = 180
 
         self.is_slottable = False
+        self.arity = self.ARITY[type]
         
         self.bg_color = COLOR_OP
         self.bg_color_when_not_playable = COLOR_WHEN_UNPLAYABLE
@@ -182,7 +183,8 @@ class OperatorCard(BaseCard):
         return OperatorCardSer(
             self.card_id,
             self.op_type.name,
-            self.ARITY[self.op_type]
+            self.ARITY[self.op_type],
+            self.is_playable
         )
 
     def apply(self, sd: OperatorCardSer) -> None:

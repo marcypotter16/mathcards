@@ -36,3 +36,13 @@ def draw_fitted_texture(tex: rl.Texture, bounding_box: rl.Rectangle) -> None:
 # fixtures/make_game_state2.py
 
 
+from itertools import chain, combinations
+
+
+def powerset(iterable):
+  s = list(iterable)
+  return set(chain.from_iterable(combinations(s, r) for r in range(len(s) + 1)))
+
+def subsets_of_size_k(iterable, k):
+    s = list(iterable)
+    return set(combinations(s, k))

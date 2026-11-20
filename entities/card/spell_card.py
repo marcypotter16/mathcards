@@ -1,11 +1,13 @@
+from typing import Literal
+
 import pyray as rl
-from shaders.shaders import Shaders
 
 from draw_debug import draw_debug
 from entities.card.base import BaseCard, SpellCardSer
 from mathematics.vector import Vector2
 from Settings import COLOR_WHEN_UNPLAYABLE
-from spell_db import SPELL_ACTIONS, SPELL_TYPST
+from shaders.shaders import Shaders
+from spell_db import SPELL_DATA, SPELL_TYPST
 from state_manager import StateManager
 from utility import draw_fitted_texture
 
@@ -26,7 +28,8 @@ class SpellCard(BaseCard):
         super().__init__(card_id)
         self.sm = sm
         self.spell = spell
-        self.action = SPELL_ACTIONS[spell]
+        self.action = SPELL_DATA[spell]["action"]
+        self.arity: int | Literal["n-ary"] = SPELL_DATA[spell]["arity"]
         self.formula = SPELL_TYPST[spell]
         
         # Spells usually aren't placed into the ring slots
@@ -177,8 +180,10 @@ class SpellCard(BaseCard):
     ### SERIALIZATION ###
     def serialize(self) -> SpellCardSer:
         return SpellCardSer(
-            id        = self.card_id,
-            spell     = self.spell,
+            id          = self.card_id,
+            spell       = self.spell,
+            arity       = self.arity,
+            is_playable = self.is_playable
         )
 
     def apply(self, sd: SpellCardSer) -> None:
@@ -192,6 +197,6 @@ class SpellCard(BaseCard):
 
     @classmethod
     def from_ser(cls, cd: SpellCardSer, game: StateManager) -> SpellCard:
-        if cd.spell not in SPELL_ACTIONS:
+        if cd.spell not in SPELL_DATA:
             raise ValueError(f"Unknown spell type '{cd.spell}'")
         return cls(game, cd.spell, card_id=cd.id)
