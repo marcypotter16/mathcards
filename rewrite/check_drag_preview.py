@@ -20,7 +20,9 @@ def main():
     rl.init_window(1200, 800, "Mathcards - drag verification")
     rl.set_target_fps(120)
     font = rl.load_font_ex(FONT_PATH, 48, None, 0)
+    rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
     target = rl.load_render_texture(NewRenderer.WIDTH, NewRenderer.HEIGHT)
+    rl.set_texture_filter(target.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
     tfr = TypstFormulaRenderer(cache_directory=CACHE_DIR)
     renderer = NewRenderer(tfr, font)
     gs = make_preview_state()
@@ -79,6 +81,15 @@ def main():
             assert card.ring_formula is None or not card.ring_formula.error
         cid = gs.hands["p1"][0]
         visual = renderer.card_pool[cid]
+        hover_point = (visual.home.x + 40, visual.home.y - 55)
+        for _ in range(40):
+            frame(hover_point)
+        effect = renderer.card_effects.states[cid]
+        assert effect.glow > 0.5 and abs(effect.yaw) > 1
+        assert visual.face.texture.width == visual.texture_width * visual.TEXTURE_SCALE
+        save_frame(target, Path("rewrite/artifacts/shader_hover.png"))
+        rest()
+        assert cid not in renderer.card_effects.states
         start_drag(cid)
         destination = (renderer.slot_x(0, 6), 600)
         for _ in range(10):

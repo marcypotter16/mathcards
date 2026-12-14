@@ -3,6 +3,7 @@
 import pyray as rl
 
 from rewrite.card_manager import CardClick, CardDrop, CardManager
+from rewrite.card_effects import CardEffects
 from rewrite.card_visual import CardVisual, Formula, text
 from rewrite.headless.actions import PlayCardToSlotAction, PlayOpCardAction, PlaySpellCardAction
 from rewrite.headless.card import OperatorCard, RingElementCard, SpellCard
@@ -34,6 +35,8 @@ class NewRenderer:
         self.gs: GameState | None = None
         self.card_pool: dict[int, CardVisual] = {}
         self.card_manager = CardManager(self.card_pool)
+        self.card_effects = CardEffects()
+        self.frame_dt = 0.0
         self.back = rl.load_texture(str(ASSET_DIR / "backs" / "orbit.png"))
         rl.set_texture_filter(self.back, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
         self.ring_formula = None
@@ -55,6 +58,7 @@ class NewRenderer:
                 visible.add(gs.discard_piles[pid][-1])
         for cid in set(self.card_pool) - visible:
             self.card_pool.pop(cid).unload()
+        self.card_effects.retain(visible)
         for cid in visible:
             if cid in self.card_pool:
                 self.card_pool[cid].sync(gs.all_cards[cid])
@@ -165,6 +169,7 @@ class NewRenderer:
                 and 1090 <= position[0] <= 1240 and 30 <= position[1] <= 85)
 
     def update(self, dt=0, position=None, *, pressed=False, down=False, released=False, cancel=False):
+        self.frame_dt = dt
         # Bake before the main render target is active. No nested texture modes.
         for card in self.card_pool.values():
             card.update()
@@ -273,7 +278,8 @@ class NewRenderer:
                 w, h = visual.WIDTH * pose.scale + 7, visual.HEIGHT * pose.scale + 7
                 rl.draw_rectangle_pro(rl.Rectangle(pose.x, pose.y, w, h),
                                       rl.Vector2(w / 2, h / 2), pose.angle, GOLD)
-            visual.draw()
+            self.card_effects.draw(visual, hovered=cid == self.card_manager.hovered,
+                                   pointer=self.pointer, dt=self.frame_dt)
             if cid in self.selected_targets:
                 number = self.selected_targets.index(cid) + 1
                 x, y = pose.x - visual.WIDTH * pose.scale / 2, pose.y - visual.HEIGHT * pose.scale / 2
@@ -284,6 +290,7 @@ class NewRenderer:
         text(self.font, "STATE PREVIEW", 1370, 972, 13, FADED)
 
     def unload(self):
+        self.card_effects.unload()
         for card in self.card_pool.values():
             card.unload()
         if self.ring_formula:

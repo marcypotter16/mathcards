@@ -70,8 +70,19 @@ back texture. Visuals whose IDs remain visible are reused, and their appearance
 snapshots detect changes to mutable card data.
 
 The colors and formula layout follow the existing cards. Cream panels, restrained
-dividers, and the green table borrow from the local Figma export. The preview uses
-ordinary Raylib drawing, without the old card shader or manager hierarchy.
+dividers, and the green table borrow from the local Figma export.
+
+The default window is 1920 by 1080, configured by `WINDOW_SIZE` in `settings.py`.
+Card faces are baked at twice their logical resolution, with transparent padding
+for glow. Formula images use 360 PPI. Formula textures, card faces, card backs,
+the font atlas, and the main canvas all use bilinear filtering.
+
+`card_effects.py` restores the original hover glow and perspective tilt, using
+the current card pose and logical mouse position. The GLSL files in `shaders/`
+were recovered from the pre-cleanup branch. `glow.vs` and `glow.fs` are active.
+The alternative `holo_glow.fs` is preserved too, but is not enabled by default,
+matching the old shader initialization. Shader uniforms retain the CFFI pointer
+calls required by pyray.
 
 ## Reproduce the rendering check
 

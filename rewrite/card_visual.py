@@ -3,8 +3,8 @@
 import pyray as rl
 
 from rewrite.card_manager import CardPose
-from rewrite.headless.card import Card, OperatorCard, RingElementCard
 from rewrite.formula_renderer import TypstFormulaRenderer
+from rewrite.headless.card import Card, OperatorCard, RingElementCard
 
 INK = rl.Color(40, 43, 40, 255)
 PAPER = rl.Color(250, 244, 230, 255)
@@ -21,7 +21,7 @@ class Formula:
     def __init__(self, tfr: TypstFormulaRenderer, source: str):
         header = '#set page(width: auto, height: auto, margin: 2pt, fill: none)\n'
         header += '#set text(size: 28pt, fill: rgb("#282b28"))\n'
-        self.future = tfr.queue_formula(f"$ {source} $", ppi=180, custom_header=header)
+        self.future = tfr.queue_formula(f"$ {source} $", ppi=360, custom_header=header)
         self.texture = None
         self.error = None
 
@@ -77,6 +77,9 @@ def appearance(card: Card):
 
 class CardVisual:
     WIDTH, HEIGHT = 150, 225
+    TEXTURE_SCALE = 2
+    PADDING = 20  # Transparent room for the original shader's outer glow.
+    texture_width, texture_height = WIDTH + 2 * PADDING, HEIGHT + 2 * PADDING
 
     def __init__(self, card_id: int, data: Card, tfr: TypstFormulaRenderer, font):
         self.card_id = card_id
@@ -84,7 +87,8 @@ class CardVisual:
         self.signature = None
         self.pose = self.home = CardPose(0, 0)
         self.positioned = False
-        self.face = rl.load_render_texture(self.WIDTH, self.HEIGHT)
+        self.face = rl.load_render_texture(self.texture_width * self.TEXTURE_SCALE,
+                                           self.texture_height * self.TEXTURE_SCALE)
         rl.set_texture_filter(self.face.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
         self.formula = self.ring_formula = None
         self.dirty = True
@@ -121,6 +125,11 @@ class CardVisual:
         accent = rl.Color(*rgb, 255)
         rl.begin_texture_mode(self.face)
         rl.clear_background(rl.BLANK)
+        # Work in the same card coordinates while baking a higher-resolution face.
+        rl.begin_mode_2d(rl.Camera2D(
+            rl.Vector2(self.PADDING * self.TEXTURE_SCALE, self.PADDING * self.TEXTURE_SCALE),
+            rl.Vector2(0, 0), 0, self.TEXTURE_SCALE,
+        ))
         rl.draw_rectangle_rounded(rl.Rectangle(0, 0, 150, 225), 0.1, 8, accent)
         rl.draw_rectangle_rounded(rl.Rectangle(5, 5, 140, 215), 0.08, 8, PAPER)
         rl.draw_rectangle(5, 46, 140, 2, accent)
@@ -130,6 +139,7 @@ class CardVisual:
         else:
             text(self.font, label, 66, 22, 10, accent)
         text(self.font, label, 15, 65, 11, accent)
+        assert self.formula is not None
         self.formula.draw(14, 88, 122, 84)
         if self.formula.error:
             text(self.font, "Formula error", 15, 125, 14, accent)
@@ -138,6 +148,7 @@ class CardVisual:
         rl.draw_line(15, 190, 135, 190, rl.Color(215, 210, 194, 255))
         footer = name if label != "ELEMENT" else "Ring element"
         text(self.font, footer[:19], 15, 201, 12, accent)
+        rl.end_mode_2d()
         rl.end_texture_mode()
         self.dirty = False
 
@@ -147,16 +158,23 @@ class CardVisual:
             self.pose = self.home
             self.positioned = True
 
-    def draw(self):
+    def _draw_texture(self, dx=0, dy=0, tint=rl.WHITE):
         x, y, scale, angle = self.pose.x, self.pose.y, self.pose.scale, self.pose.angle
-        width, height = self.WIDTH * scale, self.HEIGHT * scale
+        width, height = self.texture_width * scale, self.texture_height * scale
         origin = rl.Vector2(width / 2, height / 2)
-        source = rl.Rectangle(0, 0, self.WIDTH, -self.HEIGHT)
-        # A second tinted draw preserves the rounded silhouette of the face.
-        rl.draw_texture_pro(self.face.texture, source, rl.Rectangle(x + 3, y + 6, width, height),
-                            origin, angle, rl.Color(0, 0, 0, 55))
-        rl.draw_texture_pro(self.face.texture, source, rl.Rectangle(x, y, width, height),
-                            origin, angle, rl.WHITE)
+        source = rl.Rectangle(0, 0, self.face.texture.width, -self.face.texture.height)
+        rl.draw_texture_pro(self.face.texture, source, rl.Rectangle(x + dx, y + dy, width, height),
+                            origin, angle, tint)
+
+    def draw_shadow(self):
+        self._draw_texture(3, 6, rl.Color(0, 0, 0, 55))
+
+    def draw_face(self):
+        self._draw_texture()
+
+    def draw(self):
+        self.draw_shadow()
+        self.draw_face()
 
     def unload(self):
         for formula in (self.formula, self.ring_formula):

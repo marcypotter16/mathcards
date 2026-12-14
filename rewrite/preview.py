@@ -15,7 +15,7 @@ from rewrite.headless.card import RingElementCard
 from rewrite.headless.db import make_card
 from rewrite.headless.state import GameState, Player, Slot
 from rewrite.new_renderer import NewRenderer
-from rewrite.settings import CACHE_DIR, FONT_PATH
+from rewrite.settings import CACHE_DIR, FONT_PATH, WINDOW_SIZE
 from rewrite.formula_renderer import TypstFormulaRenderer
 
 
@@ -73,7 +73,7 @@ def main():
 
     rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_RESIZABLE | rl.ConfigFlags.FLAG_MSAA_4X_HINT)
     rl.set_trace_log_level(rl.TraceLogLevel.LOG_WARNING)
-    rl.init_window(1280, 800, "Mathcards - rewrite (operators and spells)")
+    rl.init_window(*WINDOW_SIZE, "Mathcards")
     rl.set_target_fps(60)
     font = rl.load_font_ex(FONT_PATH, 48, None, 0) if Path(FONT_PATH).exists() else rl.get_font_default()
     own_font = Path(FONT_PATH).exists()
