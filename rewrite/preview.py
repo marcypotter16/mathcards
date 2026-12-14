@@ -1,0 +1,186 @@
+"""Run with python -m rewrite.preview. D draws, E ends the turn, R resets."""
+
+import argparse
+from pathlib import Path
+from time import monotonic
+
+import pyray as rl
+
+from mathematics.base import Category, CommUnitRing
+from mathematics.poly import Polynomial
+from mathematics.ring import QQ, ZZ, Frac, PolyRing, ZZn
+from rewrite.card_manager import canvas_viewport, screen_to_canvas
+from rewrite.headless.actions import DrawCardAction, EndTurnAction, PlayOpCardAction
+from rewrite.headless.card import RingElementCard
+from rewrite.headless.db import make_card
+from rewrite.headless.state import GameState, Player, Slot
+from rewrite.new_renderer import NewRenderer
+from rewrite.settings import CACHE_DIR, FONT_PATH
+from rewrite.formula_renderer import TypstFormulaRenderer
+
+
+def make_preview_state():
+    pids = ["p1", "p2"]
+    ring = ZZn(6)
+    gs = GameState(
+        all_cards={}, player_ids=pids, players={pid: Player() for pid in pids},
+        hands={pid: [] for pid in pids}, decks={pid: [] for pid in pids},
+        discard_piles={pid: [] for pid in pids},
+        boards={pid: [Slot() for _ in range(GameState.BOARD_SIZE)] for pid in pids},
+        turn="p1", active_ring=ring, active_cat=Category.CRing,
+    )
+
+    def element(value, source_ring: CommUnitRing = ring):
+        return gs.add_card(RingElementCard(str(value), source_ring, value, value))
+
+    gs.hands["p1"] = [
+        element(4), element(12, ZZ()), element(Frac(3, 8), QQ()),
+        element(Polynomial({2: 1, 0: -4}, ZZ()), PolyRing(ZZ())),
+        gs.add_card(make_card("operators", "addition")),
+        gs.add_card(make_card("operators", "multiplication")),
+        gs.add_card(make_card("spells", "localize")),
+    ]
+    gs.hands["p2"] = [element(v) for v in (1, 3, 4, 5, 2)]
+    for pid in pids:
+        gs.decks[pid] = [element(v % 6) for v in range(12)]
+    gs.boards["p1"][1].content = element(2)
+    gs.boards["p1"][2].content = element(3)
+    gs.boards["p2"][2].content = element(5)
+    gs.boards["p2"][4].content = element(0)
+    gs.discard_piles["p2"].append(gs.add_card(make_card("operators", "inversion")))
+    return gs
+
+
+def save_frame(target, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image = rl.load_image_from_texture(target.texture)
+    try:
+        rl.image_flip_vertical(image)
+        if not rl.export_image(image, str(path.resolve())):
+            raise RuntimeError(f"Could not export {path}")
+    finally:
+        rl.unload_image(image)
+    print(f"Saved {path.resolve()}", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--capture", type=Path, help="save a completed frame and exit")
+    parser.add_argument("--exercise", action="store_true", help="with --capture, also check draw/operator synchronization")
+    args = parser.parse_args()
+    if args.exercise and not args.capture:
+        parser.error("--exercise requires --capture")
+
+    rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_RESIZABLE | rl.ConfigFlags.FLAG_MSAA_4X_HINT)
+    rl.set_trace_log_level(rl.TraceLogLevel.LOG_WARNING)
+    rl.init_window(1280, 800, "Mathcards - rewrite (operators and spells)")
+    rl.set_target_fps(60)
+    font = rl.load_font_ex(FONT_PATH, 48, None, 0) if Path(FONT_PATH).exists() else rl.get_font_default()
+    own_font = Path(FONT_PATH).exists()
+    if own_font:
+        rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+    target = rl.load_render_texture(NewRenderer.WIDTH, NewRenderer.HEIGHT)
+    rl.set_texture_filter(target.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+    tfr = TypstFormulaRenderer(cache_directory=CACHE_DIR)
+    renderer = NewRenderer(tfr, font)
+    start = monotonic()
+    stage = 0
+    gs = make_preview_state()
+    renderer.sync(gs)
+    try:
+        while not rl.window_should_close():
+            action = None
+            mouse = rl.get_mouse_position()
+            window_size = (rl.get_screen_width(), rl.get_screen_height())
+            canvas_size = (renderer.WIDTH, renderer.HEIGHT)
+            position = screen_to_canvas((mouse.x, mouse.y), window_size, canvas_size)
+            if args.capture:
+                renderer.update(rl.get_frame_time())
+                drop = None
+            else:
+                drop = renderer.update(
+                    rl.get_frame_time(), position,
+                    pressed=rl.is_mouse_button_pressed(rl.MouseButton.MOUSE_BUTTON_LEFT),
+                    down=rl.is_mouse_button_down(rl.MouseButton.MOUSE_BUTTON_LEFT),
+                    released=rl.is_mouse_button_released(rl.MouseButton.MOUSE_BUTTON_LEFT),
+                    cancel=not rl.is_window_focused() or rl.is_mouse_button_pressed(rl.MouseButton.MOUSE_BUTTON_RIGHT),
+                )
+            if drop is not None:
+                action = renderer.action_for_drop(drop)
+                if action is None:
+                    renderer.message = "Drop onto a slot on your board     D  Draw     E  End turn     R  Reset"
+            if (rl.is_key_pressed(rl.KeyboardKey.KEY_ENTER)
+                    or (rl.is_mouse_button_pressed(rl.MouseButton.MOUSE_BUTTON_LEFT)
+                        and renderer.confirmation_at(position))):
+                action = renderer.selection_action()
+            if rl.is_key_pressed(rl.KeyboardKey.KEY_D):
+                action = DrawCardAction(renderer.viewer)
+            if rl.is_key_pressed(rl.KeyboardKey.KEY_E):
+                action = EndTurnAction(gs.turn)
+            if rl.is_key_pressed(rl.KeyboardKey.KEY_R):
+                action = None
+                gs = make_preview_state()
+                renderer.sync(gs)
+            if action is not None:
+                ok, reason = action.can_apply(gs)
+                if ok:
+                    action.apply(gs)
+                    renderer.sync(gs)
+                    renderer.message = f"{type(action).__name__} applied     D  Draw     E  End turn     R  Reset"
+                else:
+                    renderer.message = f"{reason}     E  End turn     R  Reset"
+            rl.begin_texture_mode(target)
+            renderer.render()
+            rl.end_texture_mode()
+            rl.begin_drawing()
+            rl.clear_background(rl.Color(13, 30, 25, 255))
+            viewport_x, viewport_y, scale = canvas_viewport(window_size, canvas_size)
+            w, h = renderer.WIDTH * scale, renderer.HEIGHT * scale
+            rl.draw_texture_pro(
+                target.texture, rl.Rectangle(0, 0, renderer.WIDTH, -renderer.HEIGHT),
+                rl.Rectangle(viewport_x, viewport_y, w, h),
+                rl.Vector2(0, 0), 0, rl.WHITE,
+            )
+            rl.end_drawing()
+            if args.capture and renderer.ready and renderer.card_manager.at_rest:
+                errors = [f.error for c in renderer.card_pool.values()
+                          for f in (c.formula, c.ring_formula) if f is not None and f.error]
+                assert renderer.ring_formula is not None
+                if errors or renderer.ring_formula.error:
+                    raise RuntimeError("Formula generation failed; see diagnostics above")
+                path = args.capture if stage == 0 else args.capture.with_stem(args.capture.stem + "_after")
+                save_frame(target, path)
+                if not args.exercise or stage == 1:
+                    break
+                # Exercise a state change without any graphical manager or event bus.
+                old_visuals = dict(renderer.card_pool)
+                hand_size = len(gs.hands["p1"])
+                drawn = gs.decks["p1"][-1]
+                DrawCardAction("p1").apply(gs)
+                renderer.sync(gs)
+                assert len(gs.hands["p1"]) == hand_size + 1 and drawn in renderer.card_pool
+                assert all(renderer.card_pool[cid] is visual for cid, visual in old_visuals.items())
+                op = next(cid for cid in gs.hands["p1"] if gs.all_cards[cid].name == "multiplication")
+                targets = [gs.boards["p1"][i].content for i in (1, 2)]
+                PlayOpCardAction("p1", op, targets).apply(gs) # pyright: ignore[reportArgumentType]
+                renderer.sync(gs)
+                result_id = gs.boards["p1"][1].content
+                assert gs.all_cards[result_id].current_value == 0 # pyright: ignore[reportArgumentType, reportAttributeAccessIssue]
+                assert result_id in renderer.card_pool and result_id not in old_visuals
+                assert gs.players["p1"].n_actions_left == 1
+                renderer.message = "Verified draw + multiplication    2 x 3 = 0 in Z/6    One action remaining"
+                print("Verified draw, fresh operator result, and reuse of existing visuals.", flush=True)
+                stage = 1
+            if args.capture and monotonic() - start > 60:
+                raise TimeoutError("Preview did not finish loading within 60 seconds")
+    finally:
+        renderer.unload()
+        tfr.shutdown()
+        rl.unload_render_texture(target)
+        if own_font:
+            rl.unload_font(font)
+        rl.close_window()
+
+
+if __name__ == "__main__":
+    main()

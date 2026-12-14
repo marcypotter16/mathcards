@@ -1,0 +1,165 @@
+"""Raylib presentation of headless cards, with no match or StateManager dependency."""
+
+import pyray as rl
+
+from rewrite.card_manager import CardPose
+from rewrite.headless.card import Card, OperatorCard, RingElementCard
+from rewrite.formula_renderer import TypstFormulaRenderer
+
+INK = rl.Color(40, 43, 40, 255)
+PAPER = rl.Color(250, 244, 230, 255)
+MUTED = rl.Color(119, 119, 103, 255)
+
+
+def text(font, value, x, y, size, color=INK):
+    rl.draw_text_ex(font, str(value), rl.Vector2(x, y), size, 0.6, color)
+
+
+class Formula:
+    """Compile in the existing worker pool, upload once on the render thread."""
+
+    def __init__(self, tfr: TypstFormulaRenderer, source: str):
+        header = '#set page(width: auto, height: auto, margin: 2pt, fill: none)\n'
+        header += '#set text(size: 28pt, fill: rgb("#282b28"))\n'
+        self.future = tfr.queue_formula(f"$ {source} $", ppi=180, custom_header=header)
+        self.texture = None
+        self.error = None
+
+    def update(self):
+        if self.future is not None and self.future.done():
+            result = self.future.result()
+            self.future = None
+            if result.success:
+                self.texture = rl.load_texture(str(result.png_path.resolve()))
+                rl.set_texture_filter(self.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+            else:
+                self.error = result.stderr
+                print(f"[formula error] {self.error}", flush=True)
+
+    def draw(self, x, y, width, height):
+        if self.texture is None:
+            return
+        tex = self.texture
+        scale = min(width / tex.width, height / tex.height)
+        w, h = tex.width * scale, tex.height * scale
+        rl.draw_texture_pro(
+            tex, rl.Rectangle(0, 0, tex.width, tex.height),
+            rl.Rectangle(x + (width - w) / 2, y + (height - h) / 2, w, h),
+            rl.Vector2(0, 0), 0, rl.WHITE,
+        )
+
+    def unload(self):
+        if self.texture is not None:
+            rl.unload_texture(self.texture)
+            self.texture = None
+
+
+def appearance(card: Card):
+    """A value snapshot also detects in-place edits to mutable headless data."""
+    if isinstance(card, RingElementCard):
+        value = getattr(card.current_value, "typst_str", str(card.current_value))
+        ring = card.ring.typst_str
+        kind = type(card.current_value).__name__
+        label, rgb = {
+            "Frac": ("FRACTION", (54, 120, 181)),
+            "Polynomial": ("POLYNOMIAL", (38, 122, 103)),
+        }.get(kind, ("ELEMENT", (215, 91, 54)))
+        return card.name, value, ring, label, rgb
+    if isinstance(card, OperatorCard):
+        expression = {
+            "addition": "+", "subtraction": "-", "multiplication": "times",
+            "inversion": "x^(-1)",
+        }.get(card.name, f'text("{card.name}")')
+        return card.name, expression, None, "OPERATOR", (112, 85, 160)
+    expression = {"localize": "R_x", "category cring": 'text("CRing")'}.get(card.name, 'star')
+    return card.name, expression, None, "SPELL", (193, 139, 47)
+
+
+class CardVisual:
+    WIDTH, HEIGHT = 150, 225
+
+    def __init__(self, card_id: int, data: Card, tfr: TypstFormulaRenderer, font):
+        self.card_id = card_id
+        self.tfr, self.font = tfr, font
+        self.signature = None
+        self.pose = self.home = CardPose(0, 0)
+        self.positioned = False
+        self.face = rl.load_render_texture(self.WIDTH, self.HEIGHT)
+        rl.set_texture_filter(self.face.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+        self.formula = self.ring_formula = None
+        self.dirty = True
+        self.sync(data)
+
+    def sync(self, data: Card):
+        signature = appearance(data)
+        if signature == self.signature:
+            return
+        for formula in (self.formula, self.ring_formula):
+            if formula is not None:
+                formula.unload()
+        self.signature = signature
+        self.formula = Formula(self.tfr, signature[1])
+        self.ring_formula = Formula(self.tfr, signature[2]) if signature[2] else None
+        self.dirty = True
+
+    @property
+    def ready(self):
+        return all(f is None or f.future is None for f in (self.formula, self.ring_formula))
+
+    def update(self):
+        for formula in (self.formula, self.ring_formula):
+            if formula is not None:
+                pending = formula.future is not None
+                formula.update()
+                if pending and formula.future is None:
+                    self.dirty = True
+        if self.dirty:
+            self._bake()
+
+    def _bake(self):
+        name, _, _, label, rgb = self.signature
+        accent = rl.Color(*rgb, 255)
+        rl.begin_texture_mode(self.face)
+        rl.clear_background(rl.BLANK)
+        rl.draw_rectangle_rounded(rl.Rectangle(0, 0, 150, 225), 0.1, 8, accent)
+        rl.draw_rectangle_rounded(rl.Rectangle(5, 5, 140, 215), 0.08, 8, PAPER)
+        rl.draw_rectangle(5, 46, 140, 2, accent)
+        self.formula.draw(12, 12, 43, 25)
+        if self.ring_formula:
+            self.ring_formula.draw(68, 13, 65, 24)
+        else:
+            text(self.font, label, 66, 22, 10, accent)
+        text(self.font, label, 15, 65, 11, accent)
+        self.formula.draw(14, 88, 122, 84)
+        if self.formula.error:
+            text(self.font, "Formula error", 15, 125, 14, accent)
+        elif self.formula.future:
+            text(self.font, "Typesetting...", 15, 125, 14, MUTED)
+        rl.draw_line(15, 190, 135, 190, rl.Color(215, 210, 194, 255))
+        footer = name if label != "ELEMENT" else "Ring element"
+        text(self.font, footer[:19], 15, 201, 12, accent)
+        rl.end_texture_mode()
+        self.dirty = False
+
+    def set_layout(self, x, y, scale=1.0, angle=0.0):
+        self.home = CardPose(x, y, scale, angle)
+        if not self.positioned:
+            self.pose = self.home
+            self.positioned = True
+
+    def draw(self):
+        x, y, scale, angle = self.pose.x, self.pose.y, self.pose.scale, self.pose.angle
+        width, height = self.WIDTH * scale, self.HEIGHT * scale
+        origin = rl.Vector2(width / 2, height / 2)
+        source = rl.Rectangle(0, 0, self.WIDTH, -self.HEIGHT)
+        # A second tinted draw preserves the rounded silhouette of the face.
+        rl.draw_texture_pro(self.face.texture, source, rl.Rectangle(x + 3, y + 6, width, height),
+                            origin, angle, rl.Color(0, 0, 0, 55))
+        rl.draw_texture_pro(self.face.texture, source, rl.Rectangle(x, y, width, height),
+                            origin, angle, rl.WHITE)
+
+    def unload(self):
+        for formula in (self.formula, self.ring_formula):
+            if formula is not None:
+                formula.unload()
+        rl.unload_render_texture(self.face)

@@ -1,16 +1,19 @@
 # from typing import *
 
-from enum import StrEnum, auto
+from collections.abc import Callable
+from enum import StrEnum
 from math import ceil
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, TypeVar
-from pyray import Rectangle, Vector2
+from typing import TYPE_CHECKING, TypeVar
+
+if TYPE_CHECKING:
+    from pyray import Rectangle, Vector2
 
 T = TypeVar("T")
 
-type BinaryOp[T] = Callable[[T, T], T] | Dict[Tuple[T, T], T]
-type MorphismMap[SourceT, TargetT] = Callable[[SourceT], TargetT] | Dict[SourceT, TargetT]
+type BinaryOp[T] = Callable[[T, T], T] | dict[tuple[T, T], T]
+type MorphismMap[SourceT, TargetT] = Callable[[SourceT], TargetT] | dict[SourceT, TargetT]
 
-def _op(operation: BinaryOp[T], a: T, b: T) -> T:
+def _op[T](operation: BinaryOp[T], a: T, b: T) -> T:
     if isinstance(operation, dict):
         return operation[(a, b)]
     return operation(a, b)
@@ -48,7 +51,7 @@ class AlgebraicStructure[T]:
         return NotImplemented
 
     @staticmethod
-    def find_identity(elements: Set[T], operation: BinaryOp[T]) -> Optional[T]:
+    def find_identity(elements: set[T], operation: BinaryOp[T]) -> T | None:
         """Finds the identity element 'e' if it exists."""
             
         for candidate in elements:
@@ -63,7 +66,7 @@ class AlgebraicStructure[T]:
         return None
 
     @staticmethod
-    def find_one(elements: Set[T], product: BinaryOp[T], zero: T) -> T:
+    def find_one(elements: set[T], product: BinaryOp[T], zero: T) -> T:
         """Finds the multiplicative identity '1' if it exists (ignoring zero)."""
         for candidate in elements:
             if candidate == zero:
@@ -83,7 +86,7 @@ class AlgebraicStructure[T]:
         raise NeutralElementNotFound("Validation Failed: No multiplicative identity found.")
 
     @staticmethod
-    def check_associativity(elements: Set[T], operation: BinaryOp[T]) -> bool:
+    def check_associativity(elements: set[T], operation: BinaryOp[T]) -> bool:
         # 2. Check Associativity: (a + b) + c == a + (b + c)
         for a in elements:
             for b in elements:
@@ -95,7 +98,7 @@ class AlgebraicStructure[T]:
         return True
 
     @staticmethod
-    def check_commutativity(elements: Set[T], operation: BinaryOp[T]) -> bool:
+    def check_commutativity(elements: set[T], operation: BinaryOp[T]) -> bool:
         for e in elements:
             for f in elements:
                 ef = _op(operation, e, f)
@@ -120,11 +123,11 @@ class RingProductNotDistributive(ValueError):
     pass
 
 class AdditiveGroup[T](AlgebraicStructure[T]):
-    def __init__(self, elements: Set[T], gp_operation: BinaryOp[T]) -> None:
-        self.elements:      Set[T]              = elements
+    def __init__(self, elements: set[T], gp_operation: BinaryOp[T]) -> None:
+        self.elements:      set[T]              = elements
         self.gp_operation                       = gp_operation
         self.zero:          T | None            = None
-        self.generators:    Set[T] | None       = None
+        self.generators:    set[T] | None       = None
         self.validate()
 
     def add(self, e1: T, e2: T) -> T:
@@ -164,13 +167,13 @@ class AdditiveGroup[T](AlgebraicStructure[T]):
 
         res = AlgebraicStructure.check_associativity(self.elements, self.gp_operation)
         if not res:
-            raise OperationNotAssociative(f"Validation Failed: Associativity fails.")
+            raise OperationNotAssociative("Validation Failed: Associativity fails.")
 
         # print(f"Group successfully validated! Identity is {self.zero}.")
 
 
 class AbelianGroup[T](AdditiveGroup[T]):
-    def __init__(self, elements: Set[T], gp_operation: BinaryOp[T]) -> None:
+    def __init__(self, elements: set[T], gp_operation: BinaryOp[T]) -> None:
         super().__init__(elements, gp_operation)
 
     def validate(self) -> None:
@@ -181,8 +184,8 @@ class AbelianGroup[T](AdditiveGroup[T]):
 
 
 class CommUnitRing[T](AbelianGroup[T]):
-    def __init__(self, elements: Set[T], gp_operation: BinaryOp[T], product: BinaryOp[T]) -> None:
-        self.elements:      Set[T]          = elements
+    def __init__(self, elements: set[T], gp_operation: BinaryOp[T], product: BinaryOp[T]) -> None:
+        self.elements:      set[T]          = elements
         self.gp_operation:  BinaryOp[T]     = gp_operation
         self.product:       BinaryOp[T]     = product
         self.validate()
@@ -255,9 +258,9 @@ class CommUnitRing[T](AbelianGroup[T]):
 
 class Ideal[T](AbelianGroup[T]):
     """Base class for ideals, probably should not be instantiated"""
-    generators: Set[T]
+    generators: set[T]
 
-    def __init__(self, generators: Set[T], ring: CommUnitRing[T]) -> None:
+    def __init__(self, generators: set[T], ring: CommUnitRing[T]) -> None:
         self.generators = generators
         self.ring = ring
 
@@ -317,13 +320,13 @@ class Morphism[SourceElementT, TargetElementT]:
         return self._mapping(element)
 
     @property
-    def kernel(self) -> Set[SourceElementT]:
+    def kernel(self) -> set[SourceElementT]:
         if not self.source.is_finite():
             return NotImplemented("Kernel for infinite groups is not yet implemented")
         return { el for el in self.source.elements if self(el) == self.target.zero }
 
     @property
-    def image(self) -> Set[TargetElementT]:
+    def image(self) -> set[TargetElementT]:
         return { self(el) for el in self.source.elements }
 
 def is_prime(n: int) -> bool:
@@ -358,6 +361,8 @@ def factorize(n: int) -> dict[int, int]:
     return factors
 
 def get_rect_center(r: Rectangle) -> Vector2:
+    from pyray import Vector2
+
     return Vector2(r.x + r.width / 2, r.y + r.height / 2)
 
 if __name__ == "__main__":

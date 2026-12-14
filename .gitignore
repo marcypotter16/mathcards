@@ -1,6 +1,7 @@
 /build/
-/.venv/
-/__pycache__/
+/.*/
+**/__pycache__/
 /cache/
 /draw_debug.log
 *.pyc
+/rewrite/artifacts/

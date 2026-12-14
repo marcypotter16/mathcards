@@ -424,7 +424,7 @@ class LocalizationElement[T](CommUnitRing[T]):
     def typst_str(self) -> str:
         e = self.inverted_el
         if hasattr(e, "typst_str"):
-            return f"{self.ring.typst_str}_{e.typst_str}"
+            return f"{self.ring.typst_str}_{e.typst_str}" # type: ignore
         return f"{self.ring.typst_str}_{e}"
 
     def __repr__(self) -> str:

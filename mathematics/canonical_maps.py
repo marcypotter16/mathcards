@@ -33,12 +33,36 @@ class Conversion:
         return None
 
 
+def _qq_to_integer_localization(value, target: LocalizationElement):
+    """Convert a rational element when its denominator is inverted in target."""
+    if not isinstance(value, Frac):
+        raise TypeError(f"Expected a rational fraction, got {type(value).__name__}")
+    if not target.validate_element(value):
+        raise ValueError(f"{value} is not an element of {target}")
+    return Frac(value.num, value.denom, target.ring)
+
+
 Conversion.register(
     condition=lambda source, target: isinstance(source, ZZ) and isinstance(target, ZZn),
     build_morphism=lambda source, target: Morphism(
         source,
         target,
         lambda value: value % target.n, # type: ignore
+    ),
+)
+
+# This is a partial element conversion, not a ring homomorphism QQ -> Z[1/s].
+# Only fractions whose denominators are invertible in the localization map.
+Conversion.register(
+    condition=lambda source, target: (
+        isinstance(source, QQ)
+        and isinstance(target, LocalizationElement)
+        and isinstance(target.ring, ZZ)
+    ),
+    build_morphism=lambda source, target: Morphism(
+        source,
+        target,
+        lambda value: _qq_to_integer_localization(value, target),
     ),
 )
 
