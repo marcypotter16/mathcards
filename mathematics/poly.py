@@ -173,11 +173,12 @@ class Polynomial[T]:
                 raise ValueError("All polynomials must belong to the same coefficient ring to compute GCD.")
 
         # Converte tutti i polinomi custom in oggetti Poly di SymPy
-        from sympy import gcd as sympy_gcd
         sympy_polys = [p.to_sympy() for p in polynomials]
         
         # Calcola il GCD usando l'algoritmo nativo e ottimizzato di SymPy
-        s_gcd = sympy_gcd(*sympy_polys)
+        s_gcd = sympy_polys[0]
+        for polynomial in sympy_polys[1:]:
+            s_gcd = s_gcd.gcd(polynomial)
         
         # Estrae i coefficienti dal risultato di SymPy e li mappa nel formato dict[int, T]
         # s_gcd.all_coeffs() restituisce i coefficienti dal grado più alto a zero

@@ -76,7 +76,9 @@ class Vector2:
             raise ZeroDivisionError("Cannot divide by zero.")
         return Vector2(self._x / scalar, self._y / scalar)
     
-    def __eq__(self, other: 'Vector2') -> bool:
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Vector2):
+            return NotImplemented
         return self._x == other._x and self._y == other._y
     
     def length(self) -> float:

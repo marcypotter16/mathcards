@@ -58,6 +58,8 @@ def can_localize(gs: GameState, targets: list[CardId]) -> Validation:
     card = gs.all_cards.get(targets[0])
     if not isinstance(card, RingElementCard) or card.ring != gs.active_ring:
         return False, "localization requires an element of the active ring"
+    if card.is_zero:
+        return False, "cannot localize at zero"
     return True, None
 
 

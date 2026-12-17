@@ -23,8 +23,8 @@ class Category(StrEnum):
     CRing  = "Commutative_Rings"
 
 class AlgebraicStructure[T]:
-    def validate(self):
-        return NotImplemented
+    def validate(self) -> None:
+        raise NotImplementedError
 
     def is_finite(self) -> bool:
         return NotImplemented
@@ -258,7 +258,7 @@ class CommUnitRing[T](AbelianGroup[T]):
 
 class Ideal[T](AbelianGroup[T]):
     """Base class for ideals, probably should not be instantiated"""
-    generators: set[T]
+    generators: set[T] | None
 
     def __init__(self, generators: set[T], ring: CommUnitRing[T]) -> None:
         self.generators = generators

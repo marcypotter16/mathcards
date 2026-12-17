@@ -18,10 +18,13 @@ Call `action.can_apply(state)` for a boolean and rejection reason.
 ## Resolution choices
 
 - An operator discards itself and all targets, then creates a result with a fresh ID.
-  The result occupies the first target's vacated slot on that target's board.
-  Targets go to the board owner's discard pile. The operator goes to the actor's.
-- Targets must be distinct ring element cards on one board. Either player's board
-  can be targeted. Operators require targets in the active ring.
+  The result takes the first target's place on the board or in the cash-in tray.
+  Targets go to their owner's discard pile. The operator goes to the actor's.
+- Targets must be distinct ring element cards from one player's board and tray.
+  Either player can be targeted. Operators require targets in the active ring.
+- Moving a board zero to cash in costs one action. At the start of its owner's
+  next turn the tray is discarded. Each remaining zero pays five coins and
+  counts toward the three sales needed to win.
 - Subtraction preserves target order. Legal moves include different result slots
   for commutative operators too.
 - Draws, placements, operators, and spells cost one action. A multi-card draw uses

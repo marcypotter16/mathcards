@@ -30,11 +30,27 @@ class Conversion:
         for condition, build_morphism in cls._registry:
             if condition(source, target):
                 return build_morphism(source, target)
+        # Follow the target's construction, composing only registered maps.
+        if isinstance(target, (LocalizationElement, LocalizationPrimeIdeal)):
+            intermediate = target.ring
+        elif isinstance(target, PolyRing):
+            intermediate = target.coefficient_ring
+        else:
+            return None
+        first = cls.try_get(source, intermediate)
+        if first is None:
+            return None
+        for condition, build_morphism in cls._registry:
+            if condition(intermediate, target):
+                second = build_morphism(intermediate, target)
+                return Morphism(first.source, second.target, lambda value: second(first(value)))
         return None
 
 
-def _qq_to_integer_localization(value, target: LocalizationElement):
+def _qq_to_integer_localization(value, target: CommUnitRing):
     """Convert a rational element when its denominator is inverted in target."""
+    if not isinstance(target, LocalizationElement):
+        raise TypeError("Expected an element localization")
     if not isinstance(value, Frac):
         raise TypeError(f"Expected a rational fraction, got {type(value).__name__}")
     if not target.validate_element(value):
@@ -130,4 +146,6 @@ if __name__ == "__main__":
     assert fraction_field_map is not None
     assert fraction_field_map(x) == Frac(x, zx.one, zx)
 
-    assert Conversion.try_get(ZZ(), localization) is None
+    composed = Conversion.try_get(ZZ(), localization)
+    assert composed is not None
+    assert composed(2) == Frac(Polynomial({0: 2}, z), zx.one, zx)

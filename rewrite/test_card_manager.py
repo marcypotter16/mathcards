@@ -1,14 +1,20 @@
 import unittest
-from types import SimpleNamespace
+from dataclasses import dataclass
 
-from rewrite.card_manager import CardClick, CardManager, CardPose, screen_to_canvas
+from rewrite.card_manager import CardClick, CardDrop, CardManager, CardPose, screen_to_canvas
+
+
+@dataclass
+class StubCard:
+    pose: CardPose
+    home: CardPose
 
 
 class CardManagerTests(unittest.TestCase):
     def setUp(self):
         self.cards = {
-            1: SimpleNamespace(pose=CardPose(100, 150), home=CardPose(100, 150)),
-            2: SimpleNamespace(pose=CardPose(130, 150), home=CardPose(130, 150)),
+            1: StubCard(pose=CardPose(100, 150), home=CardPose(100, 150)),
+            2: StubCard(pose=CardPose(130, 150), home=CardPose(130, 150)),
         }
         self.manager = CardManager(self.cards)
         self.manager.sync([1, 2], {1, 2}, {1, 2})
@@ -36,6 +42,7 @@ class CardManagerTests(unittest.TestCase):
         self.manager.update(0, (400, 450), down=True)
         self.assertEqual((self.cards[2].pose.x, self.cards[2].pose.y), (390, 440))
         drop = self.manager.update(0, (500, 550), released=True)
+        assert isinstance(drop, CardDrop)
         self.assertEqual((drop.card_id, drop.position), (2, (500, 550)))
         self.assertIsNone(self.manager.dragged)
         self.assertIsNone(self.manager.update(0, (500, 550)))

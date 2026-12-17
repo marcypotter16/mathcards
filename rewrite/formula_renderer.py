@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from re import search
 from typing import Any, Self
-from uuid import NAMESPACE_DNS, uuid5
+from uuid import NAMESPACE_DNS, uuid4, uuid5
 
 
 @dataclass(frozen=True)
@@ -35,21 +35,13 @@ class TypstFormulaRenderer:
         )
         self.pending: dict[str, Future[FormulaResult]] = {}
 
-    def compile_formula(
+    def _formula_source(
         self,
         formula:        str,
-        name:           str,
-        ppi:            int,
         frac_inline:    bool = True,
         query_block:    str | None = None,  # Accetta direttamente l'intero blocco magico Typst
         custom_header:  str | None = None   # Accetta un header personalizzato
-    )                   -> FormulaResult:
-        
-        self.cache_directory.mkdir(parents=True, exist_ok=True)
-
-        typ_path = self.cache_directory / f"{name}@{ppi}ppi.typ"
-        png_path = self.cache_directory / f"{name}@{ppi}ppi.png"
-
+    )                   -> str:
         # 1. Configurazione della testata fissa
         header = (
             "#set page("
@@ -76,8 +68,53 @@ class TypstFormulaRenderer:
         # Se c'è un blocco magico, lo appendiamo in fondo
         footer = f"\n{query_block}\n" if query_block else ""
 
-        typst_code = f"{header}{formula}{footer}"
+        return f"{header}{formula}{footer}"
+
+    def _cached_result(self, name: str, ppi: int, source: str, query_block: str | None) -> FormulaResult | None:
+        stem = self.cache_directory / f"{name}@{ppi}ppi"
+        png_path = stem.with_suffix(".png")
+        try:
+            if stem.with_suffix(".typ").read_text(encoding="utf-8") != source:
+                return None
+            # Reject empty or interrupted PNG writes.
+            with png_path.open("rb") as png:
+                if png.read(8) != b"\x89PNG\r\n\x1a\n":
+                    return None
+                png.seek(-12, 2)
+                if png.read() != b"\x00\x00\x00\x00IEND\xaeB\x60\x82":
+                    return None
+            layout_data = {}
+            if query_block:
+                layout_data = json.loads(stem.with_suffix(".json").read_text(encoding="utf-8"))
+                if not isinstance(layout_data, dict):
+                    return None
+            return FormulaResult(name, png_path, True, 0, "", "", layout_data)
+        except (OSError, ValueError):
+            return None
+
+    def compile_formula(
+        self,
+        formula: str,
+        name: str,
+        ppi: int,
+        frac_inline: bool = True,
+        query_block: str | None = None,
+        custom_header: str | None = None,
+    ) -> FormulaResult:
+        typst_code = self._formula_source(formula, frac_inline, query_block, custom_header)
+        cached = self._cached_result(name, ppi, typst_code, query_block)
+        if cached is not None:
+            return cached
+        self.cache_directory.mkdir(parents=True, exist_ok=True)
+        typ_path = self.cache_directory / f"{name}@{ppi}ppi.typ"
+        png_path = self.cache_directory / f"{name}@{ppi}ppi.png"
+        layout_path = self.cache_directory / f"{name}@{ppi}ppi.json"
+        # A failed compile must not leave an older image paired with new source.
+        png_path.unlink(missing_ok=True)
+        layout_path.unlink(missing_ok=True)
         typ_path.write_text(typst_code, encoding="utf-8")
+        temporary_png = png_path.with_name(f"{name}-{uuid4()}.png")
+        process: subprocess.CompletedProcess[str] | None = None
 
         try:
             # 2. Compilazione dell'immagine PNG
@@ -86,7 +123,7 @@ class TypstFormulaRenderer:
                     "typst",
                     "compile",
                     str(typ_path),
-                    str(png_path),
+                    str(temporary_png),
                     "--ppi",
                     str(ppi),
                 ],
@@ -113,7 +150,15 @@ class TypstFormulaRenderer:
                 stdout=error.stdout or "",  # type: ignore
                 stderr=f"Typst timed out: {error.stderr or ''}",
             )
+        finally:
+            # Publish only a completed image. Partial output is never a cache hit.
+            if temporary_png.is_file():
+                if process is not None and process.returncode == 0:
+                    temporary_png.replace(png_path)
+                else:
+                    temporary_png.unlink()
 
+        assert process is not None
         # 3. Estrazione dei dati (Solo se l'utente ha iniettato un blocco magico e la compilazione è riuscita)
         layout_data = {}
         query_json: list[dict[str, Any]]
@@ -146,6 +191,9 @@ class TypstFormulaRenderer:
                             and len(query_json) > 0
                         ):
                             layout_data = query_json[0].get("value", {})
+                            temporary_layout = layout_path.with_name(f"{name}-{uuid4()}.json")
+                            temporary_layout.write_text(json.dumps(layout_data), encoding="utf-8")
+                            temporary_layout.replace(layout_path)
                 except Exception:  # noqa: BLE001
                     layout_data = {}
 
@@ -167,10 +215,19 @@ class TypstFormulaRenderer:
         query_block:    str | None = None,
         custom_header:  str | None = None
     ) -> Future[FormulaResult]:
-        name = str(uuid5(NAMESPACE_DNS, formula + str(ppi)))
+        source = self._formula_source(formula, frac_inline, query_block, custom_header)
+        name = str(uuid5(NAMESPACE_DNS, json.dumps([source, ppi])))
         existing = self.pending.get(name)
         if existing is not None:
-            return existing
+            if not existing.done() or (existing.exception() is None and existing.result().success):
+                return existing
+
+        cached = self._cached_result(name, ppi, source, query_block)
+        if cached is not None:
+            future: Future[FormulaResult] = Future()
+            future.set_result(cached)
+            self.pending[name] = future
+            return future
 
         future = self.executor.submit(
             self.compile_formula, formula, name, ppi, frac_inline=frac_inline, query_block=query_block, custom_header=custom_header

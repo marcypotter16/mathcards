@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 
 
 def _can_act(gs: GameState, pid: PlayerId, *, needs_action: bool = True) -> Validation:
+    if gs.winner is not None:
+        return False, "round is over"
     if pid not in gs.players:
         return False, f"unknown player {pid}"
     if gs.turn != pid:
@@ -52,10 +54,10 @@ def _board_targets(gs: GameState, targets: list[CardId], arity: Arity) -> Valida
     for cid in targets:
         if not isinstance(gs.all_cards.get(cid), RingElementCard):
             return False, f"target {cid} is not a ring element card"
-        location = gs.find_on_board(cid)
-        if location is None:
-            return False, f"target {cid} is not on a board"
-        owners.add(location[0])
+        owner = gs.table_owner(cid)
+        if owner is None:
+            return False, f"target {cid} is not on the table"
+        owners.add(owner)
     if len(owners) > 1:
         return False, "targets must be on the same board"
     return True, None
@@ -147,19 +149,23 @@ class PlayOpCardAction(Action):
         operator = gs.all_cards[self.card_id]
         assert isinstance(operator, OperatorCard)
         value = operator.evaluate(self._elements(gs))
-        locations = []
-        for cid in self.targets:
-            location = gs.find_on_board(cid)
-            assert location is not None
-            locations.append(location)
         # Complete mathematical work before moving any cards.
         result = RingElementCard(str(value), gs.active_ring, value, value)
         result_id = gs.add_card(result)
-        for cid, (owner, index) in zip(self.targets, locations):
-            gs.boards[owner][index].content = None
+        owner = gs.table_owner(self.targets[0])
+        assert owner is not None
+        pending = gs.players[owner].cash_in
+        for i, cid in enumerate(self.targets):
+            if cid in pending:
+                if i == 0:
+                    pending[pending.index(cid)] = result_id
+                else:
+                    pending.remove(cid)
+            else:
+                location = gs.find_on_board(cid)
+                assert location is not None
+                gs.boards[owner][location[1]].content = result_id if i == 0 else None
             gs.discard_piles[owner].append(cid)
-        owner, index = locations[0]
-        gs.boards[owner][index].content = result_id
         gs.hands[self.player_id].remove(self.card_id)
         gs.discard_piles[self.player_id].append(self.card_id)
         gs.players[self.player_id].n_actions_left -= 1
@@ -218,8 +224,30 @@ class EndTurnAction(Action):
     def _apply(self, gs: GameState) -> None:
         index = gs.player_ids.index(self.player_id)
         next_player = gs.player_ids[(index + 1) % len(gs.player_ids)]
-        gs.turn = next_player
-        gs.players[next_player].n_actions_left = gs.ACTIONS_PER_TURN
+        gs.start_turn(next_player)
+
+
+@dataclass(frozen=True)
+class CashInZeroAction(Action):
+    card_id: CardId
+
+    def can_apply(self, gs: GameState) -> Validation:
+        ok, reason = _can_act(gs, self.player_id)
+        if not ok:
+            return ok, reason
+        location = gs.find_on_board(self.card_id)
+        card = gs.all_cards.get(self.card_id)
+        if location is None or location[0] != self.player_id or not isinstance(card, RingElementCard):
+            return False, "choose a zero from your board"
+        return (True, None) if card.is_zero else (False, "only a zero can be cashed in")
+
+    def _apply(self, gs: GameState) -> None:
+        location = gs.find_on_board(self.card_id)
+        assert location is not None
+        owner, index = location
+        gs.boards[owner][index].content = None
+        gs.players[owner].cash_in.append(self.card_id)
+        gs.players[owner].n_actions_left -= 1
 
 
 @dataclass(frozen=True)
@@ -259,10 +287,13 @@ class CardRingConverted(Action):
 
     def _apply(self, gs: GameState) -> None:
         value = self._converted_value(gs)
+        card = gs.all_cards[self.card_id]
+        assert isinstance(card, RingElementCard)
         gs.all_cards[self.card_id] = replace(
-            gs.all_cards[self.card_id], ring=self.to_ring,
+            card, ring=self.to_ring,
             current_value=value, base_value=value,
         )
+        gs.conversion_history.append((self.player_id, f"{card.current_value} in {card.ring} to {value} in {self.to_ring}"))
 
 
 @dataclass(frozen=True)
@@ -285,5 +316,5 @@ class ChangeRingAction(Action):
 
 type GameAction = (
     PlayCardToSlotAction | PlayOpCardAction | PlaySpellCardAction | DrawCardAction
-    | EndTurnAction | CardRingConverted | ChangeRingAction
+    | EndTurnAction | CardRingConverted | ChangeRingAction | CashInZeroAction
 )

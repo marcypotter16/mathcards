@@ -87,6 +87,7 @@ class CardVisual:
         self.signature = None
         self.pose = self.home = CardPose(0, 0)
         self.positioned = False
+        self.playable = True
         self.face = rl.load_render_texture(self.texture_width * self.TEXTURE_SCALE,
                                            self.texture_height * self.TEXTURE_SCALE)
         rl.set_texture_filter(self.face.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
@@ -121,8 +122,6 @@ class CardVisual:
             self._bake()
 
     def _bake(self):
-        name, _, _, label, rgb = self.signature
-        accent = rl.Color(*rgb, 255)
         rl.begin_texture_mode(self.face)
         rl.clear_background(rl.BLANK)
         # Work in the same card coordinates while baking a higher-resolution face.
@@ -130,6 +129,17 @@ class CardVisual:
             rl.Vector2(self.PADDING * self.TEXTURE_SCALE, self.PADDING * self.TEXTURE_SCALE),
             rl.Vector2(0, 0), 0, self.TEXTURE_SCALE,
         ))
+        try:
+            self._draw_face_contents()
+        finally:
+            rl.end_mode_2d()
+            rl.end_texture_mode()
+        self.dirty = False
+
+    def _draw_face_contents(self):
+        assert self.signature is not None and self.formula is not None
+        name, _, _, label, rgb = self.signature
+        accent = rl.Color(rgb[0], rgb[1], rgb[2], 255)
         rl.draw_rectangle_rounded(rl.Rectangle(0, 0, 150, 225), 0.1, 8, accent)
         rl.draw_rectangle_rounded(rl.Rectangle(5, 5, 140, 215), 0.08, 8, PAPER)
         rl.draw_rectangle(5, 46, 140, 2, accent)
@@ -139,7 +149,6 @@ class CardVisual:
         else:
             text(self.font, label, 66, 22, 10, accent)
         text(self.font, label, 15, 65, 11, accent)
-        assert self.formula is not None
         self.formula.draw(14, 88, 122, 84)
         if self.formula.error:
             text(self.font, "Formula error", 15, 125, 14, accent)
@@ -148,9 +157,6 @@ class CardVisual:
         rl.draw_line(15, 190, 135, 190, rl.Color(215, 210, 194, 255))
         footer = name if label != "ELEMENT" else "Ring element"
         text(self.font, footer[:19], 15, 201, 12, accent)
-        rl.end_mode_2d()
-        rl.end_texture_mode()
-        self.dirty = False
 
     def set_layout(self, x, y, scale=1.0, angle=0.0):
         self.home = CardPose(x, y, scale, angle)
@@ -170,7 +176,7 @@ class CardVisual:
         self._draw_texture(3, 6, rl.Color(0, 0, 0, 55))
 
     def draw_face(self):
-        self._draw_texture()
+        self._draw_texture(tint=rl.WHITE if self.playable else rl.Color(155, 164, 157, 255))
 
     def draw(self):
         self.draw_shadow()
@@ -181,3 +187,22 @@ class CardVisual:
             if formula is not None:
                 formula.unload()
         rl.unload_render_texture(self.face)
+
+
+class ZenCardVisual(CardVisual):
+    """A paper face with one central formula and an optional ring below it."""
+
+    def _draw_face_contents(self):
+        assert self.formula is not None
+        face = rl.Rectangle(0, 0, self.WIDTH, self.HEIGHT)
+        rl.draw_rectangle_rounded(face, 0.12, 12, PAPER)
+        rl.draw_rectangle_rounded_lines_ex(face, 0.12, 12, 1, rl.Color(211, 199, 175, 255))
+        if self.ring_formula is None:
+            self.formula.draw(24, 53, 102, 119)
+        else:
+            self.formula.draw(18, 38, 114, 110)
+            self.ring_formula.draw(18, 172, 114, 25)
+        if self.formula.error or (self.ring_formula is not None and self.ring_formula.error):
+            message = "Formula error"
+            width = rl.measure_text_ex(self.font, message, 12, 0.6).x
+            text(self.font, message, (self.WIDTH - width) / 2, 202, 12, MUTED)

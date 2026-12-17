@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import combinations, permutations
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -22,6 +22,9 @@ class Slot:
 @dataclass
 class Player:
     n_actions_left: int = 3
+    coins: int = 0
+    zeros_sold: int = 0
+    cash_in: list[CardId] = field(default_factory=list)
 
 
 Board = list[Slot]
@@ -42,6 +45,23 @@ class GameState:
     turn:           PlayerId
     active_ring:    CommUnitRing
     active_cat:     Category
+    winner: PlayerId | None = None
+    conversion_history: list[tuple[PlayerId, str]] = field(default_factory=list)
+
+    def start_turn(self, pid: PlayerId) -> None:
+        self.turn = pid
+        player = self.players[pid]
+        player.n_actions_left = self.ACTIONS_PER_TURN
+        pending = (self.all_cards[cid] for cid in player.cash_in)
+        sold = sum(card.is_zero for card in pending if isinstance(card, RingElementCard))
+        player.zeros_sold += sold
+        player.coins += 5 * sold
+        self.discard_piles[pid].extend(player.cash_in)
+        player.cash_in.clear()
+        if player.zeros_sold >= 3:
+            self.winner = pid
+        for _ in range(min(2, len(self.decks[pid]))):
+            self.hands[pid].append(self.decks[pid].pop())
 
     def add_card(self, card: Card) -> CardId:
         """Register a new card. Callers place its ID in a zone afterwards."""
@@ -56,9 +76,16 @@ class GameState:
                     return pid, index
         return None
 
+    def table_owner(self, cid: CardId) -> PlayerId | None:
+        location = self.find_on_board(cid)
+        if location is not None:
+            return location[0]
+        return next((pid for pid in self.player_ids if cid in self.players[pid].cash_in), None)
+
     def get_legal_moves(self, pid: PlayerId) -> list[GameAction]:
         from rewrite.headless.actions import (
             CardRingConverted,
+            CashInZeroAction,
             DrawCardAction,
             EndTurnAction,
             PlayCardToSlotAction,
@@ -66,12 +93,14 @@ class GameState:
             PlaySpellCardAction,
         )
 
-        if pid not in self.players or self.turn != pid:
+        if self.winner is not None or pid not in self.players or self.turn != pid:
             return []
 
         candidates: list[GameAction] = [EndTurnAction(pid)]
         if self.players[pid].n_actions_left > 0:
             candidates.append(DrawCardAction(pid))
+            candidates.extend(CashInZeroAction(pid, slot.content) for slot in self.boards[pid]
+                              if slot.content is not None)
             for cid in self.hands[pid]:
                 card = self.all_cards[cid]
                 if isinstance(card, RingElementCard):
@@ -84,8 +113,9 @@ class GameState:
                     if card.arity == 0:
                         candidates.append(action_cls(pid, cid, []))
                         continue
-                    for board in self.boards.values():
+                    for owner, board in self.boards.items():
                         present = [slot.content for slot in board if slot.content is not None]
+                        present.extend(self.players[owner].cash_in)
                         sizes = range(1, len(present) + 1) if card.arity == "n-ary" else (card.arity,)
                         select = permutations if card.ordered_targets else combinations
                         for size in sizes:

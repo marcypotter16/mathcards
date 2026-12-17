@@ -7,9 +7,10 @@ import unittest
 from copy import deepcopy
 
 from mathematics.base import Category
-from mathematics.ring import ZZ, LocalizationElement, ZZn
+from mathematics.ring import ZZ, Frac, LocalizationElement, ZZn
 from rewrite.headless.actions import (
     CardRingConverted,
+    CashInZeroAction,
     ChangeRingAction,
     DrawCardAction,
     EndTurnAction,
@@ -17,7 +18,7 @@ from rewrite.headless.actions import (
     PlayOpCardAction,
     PlaySpellCardAction,
 )
-from rewrite.headless.card import RingElementCard, SpellCard
+from rewrite.headless.card import OperatorCard, RingElementCard, SpellCard
 from rewrite.headless.db import make_card
 from rewrite.headless.state import GameState, Player, Slot
 
@@ -53,6 +54,122 @@ def give(gs, name, group="operators", pid="p1"):
 
 
 class HeadlessTests(unittest.TestCase):
+    def test_cash_in_and_start_turn(self):
+        gs = new_state()
+        zeros = [element(gs, 0, slot=i) for i in range(3)]
+        other = element(gs, 0, "p2", slot=0)
+        nonzero = element(gs, 1, slot=3)
+        for cid in (other, nonzero, element(gs, 0)):
+            self.assert_rejected_unchanged(gs, CashInZeroAction("p1", cid))
+        for pid, values in (("p1", (1,)), ("p2", (2, 3, 4))):
+            for value in values:
+                cid = element(gs, value, pid)
+                gs.hands[pid].remove(cid)
+                gs.decks[pid].append(cid)
+        for cid in zeros:
+            action = CashInZeroAction("p1", cid)
+            self.assertIn(action, gs.get_legal_moves("p1"))
+            action.apply(gs)
+        player = gs.players["p1"]
+        self.assertEqual((player.coins, player.zeros_sold, player.n_actions_left), (0, 0, 0))
+        EndTurnAction("p1").apply(gs)
+        self.assertEqual(player.cash_in, zeros)
+        self.assertEqual(len(gs.hands["p2"]), 2)
+        self.assertEqual(gs.players["p2"].n_actions_left, 3)
+        EndTurnAction("p2").apply(gs)
+        self.assertEqual((player.coins, player.zeros_sold), (15, 3))
+        self.assertEqual(gs.winner, "p1")
+        self.assertFalse(player.cash_in)
+        self.assertEqual(gs.discard_piles["p1"], zeros)
+        self.assertFalse(gs.decks["p1"])
+        self.assertFalse(gs.get_legal_moves("p1"))
+        self.assert_rejected_unchanged(gs, EndTurnAction("p1"))
+        self.assert_zones_consistent(gs)
+
+    def test_opponent_can_interrupt_one_of_two_pending_sales(self):
+        for cash_first in (True, False):
+            with self.subTest(cash_first=cash_first):
+                gs = new_state()
+                zero, survivor, two = [element(gs, v, slot=i) for i, v in enumerate((0, 0, 2))]
+                op = give(gs, "addition", pid="p2")
+                for cid in (zero, survivor):
+                    CashInZeroAction("p1", cid).apply(gs)
+                EndTurnAction("p1").apply(gs)
+                targets = [zero, two] if cash_first else [two, zero]
+                attack = PlayOpCardAction("p2", op, targets)
+                self.assertIn(attack, gs.get_legal_moves("p2"))
+                attack.apply(gs)
+                pending = gs.players["p1"].cash_in
+                result_id = pending[0] if cash_first else gs.boards["p1"][2].content
+                assert result_id is not None
+                result = gs.all_cards[result_id]
+                assert isinstance(result, RingElementCard)
+                self.assertEqual(result.current_value, 2)
+                self.assertEqual(pending, [result_id, survivor] if cash_first else [survivor])
+                EndTurnAction("p2").apply(gs)
+                self.assertEqual(gs.players["p1"].coins, 5)
+                self.assertEqual(gs.players["p1"].zeros_sold, 1)
+                self.assertEqual(result_id in gs.discard_piles["p1"], cash_first)
+                self.assert_zones_consistent(gs)
+
+    def test_localize_rejects_zero_before_spending_action(self):
+        base = ZZn(6)
+        for ring, value in ((base, 0), (LocalizationElement(base, 3), Frac(2, 1, base))):
+            gs = new_state(ring)
+            zero = element(gs, value, slot=0)
+            spell = give(gs, "localize", "spells")
+            action = PlaySpellCardAction("p1", spell, [zero])
+            self.assertNotIn(action, gs.get_legal_moves("p1"))
+            self.assert_rejected_unchanged(gs, action)
+
+    def test_integer_conversion_after_localizing_modular_ring(self):
+        gs = new_state()
+        base_ring = gs.active_ring
+        target = element(gs, 5, slot=0)
+        integer = element(gs, 12, ring=ZZ())
+        spell = give(gs, "localize", "spells")
+        PlaySpellCardAction("p1", spell, [target]).apply(gs)
+        before = deepcopy(gs)
+        action = CardRingConverted("p1", integer, gs.active_ring)
+        self.assertTrue(action.can_apply(gs)[0])
+        self.assertEqual(gs, before)
+        action.apply(gs)
+        card = gs.all_cards[integer]
+        assert isinstance(card, RingElementCard)
+        self.assertEqual(card.ring, gs.active_ring)
+        self.assertEqual(card.current_value, Frac(0, 1, base_ring))
+        self.assertEqual(card.current_value.ring, base_ring)
+        self.assertEqual(card.base_value, card.current_value)
+        self.assertEqual(gs.hands, before.hands)
+        self.assertEqual(gs.players, before.players)
+
+    def test_operators_after_localization_and_conversion(self):
+        for name, expected in (("multiplication", 0), ("addition", 5)):
+            with self.subTest(operator=name):
+                gs = new_state()
+                base_ring = gs.active_ring
+                left = element(gs, 2, slot=0)
+                right = element(gs, 3, slot=1)
+                spell = give(gs, "localize", "spells")
+                operator = give(gs, name)
+                PlaySpellCardAction("p1", spell, [right]).apply(gs)
+                for cid in (left, right):
+                    CardRingConverted("p1", cid, gs.active_ring).apply(gs)
+                action = PlayOpCardAction("p1", operator, [left, right])
+                self.assertTrue(action.can_apply(gs)[0])
+                action.apply(gs)
+                result_id = gs.boards["p1"][0].content
+                assert result_id is not None
+                result = gs.all_cards[result_id]
+                assert isinstance(result, RingElementCard)
+                self.assertEqual(result.ring, gs.active_ring)
+                self.assertIsInstance(result.current_value, Frac)
+                self.assertEqual(result.current_value.ring, base_ring)
+                self.assertEqual(result.current_value.num, expected)
+                self.assertEqual(result.current_value.denom, 1)
+                self.assertEqual(gs.players["p1"].n_actions_left, 1)
+                self.assert_zones_consistent(gs)
+
     def assert_rejected_unchanged(self, gs, action):
         before = deepcopy(gs)
         self.assertFalse(action.can_apply(gs)[0])
@@ -66,6 +183,7 @@ class HeadlessTests(unittest.TestCase):
             zones.extend(gs.hands[pid])
             zones.extend(gs.decks[pid])
             zones.extend(gs.discard_piles[pid])
+            zones.extend(gs.players[pid].cash_in)
             zones.extend(slot.content for slot in gs.boards[pid] if slot.content is not None)
             self.assertGreaterEqual(gs.players[pid].n_actions_left, 0)
         self.assertEqual(len(zones), len(set(zones)))
@@ -141,8 +259,10 @@ class HeadlessTests(unittest.TestCase):
                 before_targets = deepcopy([gs.all_cards[left], gs.all_cards[right]])
                 PlayOpCardAction("p1", op, [left, right]).apply(gs)
                 result_id = gs.boards[owner][1].content
+                assert result_id is not None
                 self.assertNotIn(result_id, old_ids)
                 result = gs.all_cards[result_id]
+                assert isinstance(result, RingElementCard)
                 self.assertEqual((result.current_value, result.base_value), (0, 0))
                 self.assertIsNone(gs.boards[owner][4].content)
                 self.assertIn(left, gs.discard_piles[owner])
@@ -159,7 +279,10 @@ class HeadlessTests(unittest.TestCase):
         orders = {tuple(a.targets) for a in gs.get_legal_moves("p1") if isinstance(a, PlayOpCardAction)}
         self.assertEqual(orders, {(left, right), (right, left)})
         PlayOpCardAction("p1", op, [right, left]).apply(gs)
-        result = gs.all_cards[gs.boards["p1"][4].content]
+        result_id = gs.boards["p1"][4].content
+        assert result_id is not None
+        result = gs.all_cards[result_id]
+        assert isinstance(result, RingElementCard)
         self.assertEqual(result.current_value, 1)
         self.assertIsNone(gs.boards["p1"][1].content)
 
@@ -199,7 +322,9 @@ class HeadlessTests(unittest.TestCase):
             with self.subTest(name=name):
                 ring = ZZn(6)
                 cards = [RingElementCard(str(v), ring, v, v) for v in values]
-                self.assertEqual(make_card("operators", name).evaluate(cards), expected)
+                operator = make_card("operators", name)
+                assert isinstance(operator, OperatorCard)
+                self.assertEqual(operator.evaluate(cards), expected)
 
     def test_spell_resolution_and_rejection(self):
         gs = new_state()
@@ -230,8 +355,11 @@ class HeadlessTests(unittest.TestCase):
         ChangeRingAction("p1", ZZn(6)).apply(gs)
         self.assertTrue(any(isinstance(a, CardRingConverted) for a in gs.get_legal_moves("p1")))
         CardRingConverted("p1", cid, gs.active_ring).apply(gs)
-        self.assertEqual(gs.all_cards[cid].current_value, 2)
-        self.assertEqual(gs.all_cards[cid].base_value, 2)
+        card = gs.all_cards[cid]
+        assert isinstance(card, RingElementCard)
+        self.assertEqual(card.current_value, 2)
+        self.assertEqual(card.base_value, 2)
+        self.assertEqual(gs.conversion_history, [("p1", "8 in ZZ to 2 in ZZ/(6)")])
         self.assertEqual(gs.players["p1"].n_actions_left, 3)
         self.assert_rejected_unchanged(gs, CardRingConverted("p1", cid, gs.active_ring))
         other = element(gs, 8, "p2", ring=ZZ())
@@ -264,6 +392,8 @@ class HeadlessTests(unittest.TestCase):
             gs.decks[pid] = gs.hands[pid][3:]
             del gs.hands[pid][3:]
         for _ in range(200):
+            if gs.winner is not None:
+                break
             before = deepcopy(gs)
             legal = gs.get_legal_moves(gs.turn)
             self.assertEqual(gs, before, "enumerating moves mutated state")

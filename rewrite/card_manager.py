@@ -1,11 +1,9 @@
 """Pointer interaction over the renderer's card pool. No rules or graphics calls."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from math import cos, exp, radians, sin
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from rewrite.card_visual import CardVisual
+from typing import Protocol
 
 
 @dataclass(frozen=True)
@@ -53,8 +51,13 @@ def screen_to_canvas(position, window_size, canvas_size):
     return point if 0 <= point[0] <= canvas_size[0] and 0 <= point[1] <= canvas_size[1] else None
 
 
+class PositionedCard(Protocol):
+    pose: CardPose
+    home: CardPose
+
+
 class CardManager:
-    def __init__(self, cards: dict[int, CardVisual]):
+    def __init__(self, cards: Mapping[int, PositionedCard]):
         self.cards = cards  # Borrowed pool. The renderer creates and unloads visuals.
         self.order: list[int] = []
         self.hoverable: set[int] = set()
@@ -119,7 +122,7 @@ class CardManager:
                     self.hovered = cid
                     break
             # Only a new press grabs a card. Holding outside and entering cannot grab.
-            if pressed and self.hovered in self.draggable:
+            if pressed and self.hovered is not None and position is not None and self.hovered in self.draggable:
                 self.dragged = self.hovered
                 card = self.cards[self.dragged]
                 self.grab_offset = (card.pose.x - position[0], card.pose.y - position[1])

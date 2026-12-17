@@ -7,17 +7,19 @@ Run from the repository root.
 ```
 
 - **D** draws a card for the local player through the headless action.
-- **E** ends the current player's turn.
+- **E** ends your turn. The opponent then chooses random legal moves.
 - **R** resets the sample state.
 - **Left-drag** moves an element from your hand to a board slot.
 - **Click an operator or spell** in your hand to start selecting targets.
 - **Click board cards** to select them in order. Click again to deselect.
 - **Enter** or the **Play** button confirms the selected action.
 - **Right-click** cancels a drag or target selection.
-- **Escape** closes the window.
+- **Right-click either discard pile** to inspect its cards, newest first. Use the wheel or arrow keys to change pages.
+- **Escape** pauses, resumes, or closes the pile inspector. Both overlays suspend bot moves.
+- **Drag your board zero to Cash in** to spend one action. Both players can target the visible card there. At the start of your next turn the tray is discarded and each remaining zero sells for five coins. Sell three to win the round.
 
 This is a rendering preview with element placement and operator/spell resolution.
-It has no bot yet. A gold slot outline indicates a legal drop and red indicates
+Both players draw up to two cards for free at turn start. A gold slot outline indicates a legal drop and red indicates
 an illegal one. Rejected drops return the card to its hand position.
 The sample hand includes integer, fraction, and polynomial cards to exercise their
 appearance. Their printed rings are preserved, even when they differ from the
@@ -46,8 +48,7 @@ Confirmation goes through the preview's same validation/apply/sync path as drops
 Targets are numbered because subtraction order and the result slot depend on it.
 Targetless spells can be confirmed immediately. A state synchronization or
 cancellation clears the selection, and dragging is disabled while selecting.
-Ring-changing spells update the ring display. Manual card conversion into the
-new ring is still pending in this UI.
+Ring-changing spells update the ring display. Localization requires a nonzero element. Drop an element on the ring to convert it. Press **L** to see both players' conversions this round, newest first.
 
 Each visual has a `home` pose set by layout and a current `pose` used for drawing.
 The manager moves the current pose toward home, or toward a lifted hover pose.
@@ -56,7 +57,7 @@ goes through `renderer.action_for_drop()` to produce a headless action, which th
 preview validates and applies. A successful synchronization changes the home pose
 to the board slot. A rejected drop leaves home unchanged, so the card returns.
 
-Only element cards in the local player's hand are draggable, and only while that
+Only element cards in the local player's hand or board are draggable, and only while that
 player has actions left. Other hand cards can be hovered. Turn changes, reset,
 right-click, loss of focus, or release outside the canvas clear drag capture.
 The viewport function is shared by drawing and mouse-coordinate conversion.

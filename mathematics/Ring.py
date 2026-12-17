@@ -3,7 +3,7 @@ from math import gcd, lcm
 from random import choice, randint
 from typing import Any, SupportsIndex
 
-from sympy import invert
+from sympy import Poly, invert
 
 from mathematics.base import CommUnitRing, Ideal, PrincipalIdeal, factorize, is_prime
 from mathematics.poly import Polynomial
@@ -35,8 +35,8 @@ class ZZ(CommUnitRing):
     def add(self, e1, e2):
         return e1 + e2
 
-    def neg(self, e):
-        return -e
+    def neg(self, e1):
+        return -e1
 
     def multiply(self, e1, e2):
         return e1 * e2
@@ -63,8 +63,9 @@ class ZZ(CommUnitRing):
     def get_random_element(self) -> int:
         return randint(1, 10)
 
-    def divides(self, a: int, b: int) -> int | None:
+    def divides(self, e1: int, e2: int) -> int | None:
         """Return b // a if a | b in ZZ, else None. Raises ZeroDivisionError if a == 0."""
+        a, b = e1, e2
         if a == 0:
             raise ZeroDivisionError("division by zero")
         q, r = divmod(b, a)
@@ -112,12 +113,12 @@ class ZZn(CommUnitRing):
         except ValueError:
             return None
 
-    def divides(self, a: int, b: int) -> int | None:
+    def divides(self, e1: int, e2: int) -> int | None:
         """
         Solves a * x ≡ b (mod n). Returns a valid x if a solution exists, else None.
         """
-        a = a % self.n
-        b = b % self.n
+        a = e1 % self.n
+        b = e2 % self.n
         
         if a == 0:
             return 0 if b == 0 else None
@@ -272,9 +273,9 @@ class Frac[T]:
         if isinstance(other, Frac):
             if self.ring != other.ring:
                 raise ValueError(f"Cannot multiply two fractions living in different rings: {self.ring} vs {other.ring}")
-            return Frac(self.ring.multiply(self.num, other.num), self.ring.multiply(self.denom, other.denom))
+            return Frac(self.ring.multiply(self.num, other.num), self.ring.multiply(self.denom, other.denom), self.ring)
         else:
-            return Frac(self.ring.multiply(other, self.num), self.denom)
+            return Frac(self.ring.multiply(other, self.num), self.denom, self.ring)
 
     def __rmul__(self, other):
         return self * other
@@ -284,7 +285,7 @@ class Frac[T]:
             if self.ring != other.ring:
                 raise ValueError(f"Cannot multiply two fractions living in different rings: {self.ring} vs {other.ring}")
             num = self.ring.add(self.ring.multiply(self.num, other.denom), self.ring.multiply(self.denom, other.num))
-            return Frac(num, self.denom * other.denom)
+            return Frac(num, self.ring.multiply(self.denom, other.denom), self.ring)
         else: # other has to be of type T
             num = self.ring.add(self.ring.multiply(self.num, other.denom), self.ring.multiply(self.denom, other.num))
             return Frac(num, self.denom * other.denom)
@@ -334,21 +335,24 @@ class Frac[T]:
 #             for e2 in s:
 #                 if 
 
-class LocalizationPrimeIdeal[T](CommUnitRing[T]):
+class LocalizationPrimeIdeal[T](CommUnitRing[Frac[T]]):
     def __init__(self, r: CommUnitRing[T], i: Ideal[T]) -> None:
         if i.ring != r:
             raise ValueError(f"Ideal {i} must be an ideal of the ring {r}")
         self.ring = r
         self.ideal = i
+        self.zero = Frac(r.zero, r.one, r)
+        self.one = Frac(r.one, r.one, r)
 
-    def validate_element(self, frac: Frac[T]) -> bool:
+    def validate_element(self, element: Frac[T]) -> bool:
         """Ensure the fraction's denominator is in the multiplicative set (not in the ideal)."""
+        frac = element
         if frac.denom in self.ideal:
             raise ValueError(f"Denominator {frac.denom} is in the ideal {self.ideal}; it is not invertible in this localization.")
         return True
 
-    def is_invertible(self, frac: Frac[T]) -> bool:
-        return not frac.num in self.ideal
+    def is_invertible(self, e1: Frac[T]) -> bool:
+        return not e1.num in self.ideal
 
     def get_random_element(self) -> Frac[T]:
         num = self.ring.get_random_element()
@@ -368,14 +372,17 @@ class LocalizationPrimeIdeal[T](CommUnitRing[T]):
     def __repr__(self) -> str:
         return f"{self.ring}_({self.ideal})"
 
-class LocalizationElement[T](CommUnitRing[T]):
+class LocalizationElement[T](CommUnitRing[Frac[T]]):
     def __init__(self, r: CommUnitRing[T], el: T):
         self.ring = r
         if not hasattr(r, "divides"):
             raise ValueError("Ring needs to implement the divides method")
         self.inverted_el = el
+        self.zero = Frac(r.zero, r.one, r)
+        self.one = Frac(r.one, r.one, r)
 
-    def validate_element(self, f: Frac[T]) -> bool:
+    def validate_element(self, element: Frac[T]) -> bool:
+        f = element
         if f.num == self.ring.zero:
             return True
         # Il denominatore deve essere riducibile a 1 dividendo ripetutamente per self.inverted_el
@@ -395,8 +402,8 @@ class LocalizationElement[T](CommUnitRing[T]):
         return True
 
 
-    def is_invertible(self, f: Frac[T]) -> bool:
-        num = f.num
+    def is_invertible(self, e1: Frac[T]) -> bool:
+        num = e1.num
         if num == self.ring.zero:
             return False
         current = num
@@ -420,12 +427,13 @@ class LocalizationElement[T](CommUnitRing[T]):
     def multiply(self, e1: Frac[T], e2: Frac[T]) -> Frac[T]:
         return e1 * e2
 
+    def neg(self, e1: Frac[T]) -> Frac[T]:
+        return Frac(self.ring.neg(e1.num), e1.denom, self.ring)
+
     @property
     def typst_str(self) -> str:
-        e = self.inverted_el
-        if hasattr(e, "typst_str"):
-            return f"{self.ring.typst_str}_{e.typst_str}" # type: ignore
-        return f"{self.ring.typst_str}_{e}"
+        base = f"ZZ slash ({self.ring.n})" if isinstance(self.ring, ZZn) else self.ring.typst_str
+        return f"lr(({base}))_({getattr(self.inverted_el, 'typst_str', self.inverted_el)})"
 
     def __repr__(self) -> str:
         return f"{self.ring}_{self.inverted_el}"
@@ -451,8 +459,8 @@ class QQ(CommUnitRing):
     _instance: QQ | None = None
     def __new__(cls) -> QQ:
         if cls._instance is None:
-            _instance = super().__new__(cls)
-        return _instance
+            cls._instance = super().__new__(cls)
+        return cls._instance
     
     def __init__(self) -> None:
         self.zero:      Frac[int]       = Frac(0, 1)
@@ -539,11 +547,11 @@ class PolyRing[CoeffT](CommUnitRing[Polynomial[CoeffT]]):
             return None
         return Polynomial.monomial(inv, 0, self.coefficient_ring)
 
-    def add(self, p1: Polynomial[CoeffT], p2: Polynomial[CoeffT]) -> Polynomial[CoeffT]:
-        return p1 + p2
+    def add(self, e1: Polynomial[CoeffT], e2: Polynomial[CoeffT]) -> Polynomial[CoeffT]:
+        return e1 + e2
 
-    def multiply(self, p1: Polynomial[CoeffT], p2: Polynomial[CoeffT]) -> Polynomial[CoeffT]:
-        return p1 * p2
+    def multiply(self, e1: Polynomial[CoeffT], e2: Polynomial[CoeffT]) -> Polynomial[CoeffT]:
+        return e1 * e2
 
     @property
     def typst_str(self) -> str:
@@ -592,14 +600,24 @@ class PolyRingQuot[T](PolyRing[T], RingQuot):
         try:
             dom = 'ZZ'
             match self.coefficient_ring:
-                case ZZ() | QQ():
+                case ZZ():
                     dom = 'ZZ'
+                case QQ():
+                    dom = 'QQ'
                 case ZZn():
                     dom = f'GF({self.coefficient_ring.n})'
                 case _:
                     dom = 'ZZ'                
             p_inv = invert(p, mod, domain=dom)
-            return p_inv
+            assert isinstance(p_inv, Poly)
+            coefficients = {}
+            for (degree,), coefficient in p_inv.as_dict().items():
+                if isinstance(self.coefficient_ring, QQ):
+                    numerator, denominator = coefficient.as_numer_denom()
+                    coefficients[degree] = Frac(int(numerator), int(denominator))
+                else:
+                    coefficients[degree] = int(coefficient)
+            return Polynomial(coefficients, self.coefficient_ring)
         except ValueError:
             # print(f"Warning: poly {e1} has no inverse modulo {mod}")
             return None

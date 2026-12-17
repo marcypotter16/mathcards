@@ -80,11 +80,10 @@ void main() {
     float holoMask = mix(0.25, 0.85, luminance); // 0.25 sullo sfondo scuro, 0.85 sui disegni chiari
 
     // Combina l'effetto olografico con il colore originale
-    vec3 holoEffect = rainbow * (0.6 + 0.4 * foilPattern) * holoMask;
-    vec3 finalRGB = baseColor.rgb + holoEffect * 0.55; // 0.55 controlla la forza dell'arcobaleno
+    vec3 finalRGB = baseColor.rgb * mix(vec3(1.0), rainbow, (0.28 + 0.18 * foilPattern) * holoMask);
     
     // Aggiunge il riflesso bianco speculare sopra tutto
-    finalRGB += vec3(1.0, 0.98, 0.95) * specular * 0.45;
+    finalRGB += vec3(1.0, 0.98, 0.95) * specular * luminance * 0.18;
 
     finalColor = vec4(finalRGB, baseColor.a);
 }

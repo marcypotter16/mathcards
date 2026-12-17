@@ -6,7 +6,7 @@ Discussion summary, 13 December 2026.
 
 Build a playable local match that runs without Raylib before continuing networking or reorganizing the renderer. Preserve the mathematical engine and the existing action-based approach.
 
-The earlier `DESIGN_NOTES.md` described an outdated gameplay design. Its shared construction cell, delayed zero cash-in, and suggested scoring rules are outside this plan. Use the current board setup while establishing reliable turns. Gameplay rules can then evolve through testing.
+The current game uses separate player boards. The round economy and turn rules below supersede the earlier shared construction cell and scoring proposal.
 
 The first milestone is two players completing consecutive legal turns, with printed hands, boards, and remaining actions.
 
@@ -97,6 +97,12 @@ These observations refer to the code inspected during the discussion and should 
 - Gameplay and graphics were coupled through graphical card construction and mutations such as `is_playable` during view generation.
 
 The review did not validate a complete graphical match or comprehensively audit the mathematical engine.
+
+## Round economy and turns
+
+Each player starts their turn by selling all pending zeros for five coins each and drawing up to two cards from their deck for free. Moving a zero from your own board to your cash-in zone costs one action. It sells at the start of your next turn and then goes to your discard pile. The first player to sell three zeros wins the round. Coins are intended for item purchases throughout the match. The item shop and spending rules are future work.
+
+Card ring conversions are public moves, including conversions from a hand. Both players can review them in the conversion log. Operators can target either player's board and cash-in area. All targets for a single operator must belong to the same player, and the first target determines where the result goes. For example, adding a board element to a pending zero can block its sale. At settlement all cards in that player's cash-in area go to discard, and only the remaining zeros pay out.
 
 ## Networking later
 

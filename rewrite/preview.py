@@ -1,4 +1,4 @@
-"""Run with python -m rewrite.preview. D draws, E ends the turn, R resets."""
+"""Drag an element to the ring to convert. D draws, E ends the turn, R resets."""
 
 import argparse
 from pathlib import Path
@@ -10,11 +10,15 @@ from mathematics.base import Category, CommUnitRing
 from mathematics.poly import Polynomial
 from mathematics.ring import QQ, ZZ, Frac, PolyRing, ZZn
 from rewrite.card_manager import canvas_viewport, screen_to_canvas
+from rewrite.card_visual import CardVisual, ZenCardVisual
 from rewrite.headless.actions import DrawCardAction, EndTurnAction, PlayOpCardAction
+from rewrite.headless.bot import RandomBot
+from rewrite.table_overlay import TableOverlay
 from rewrite.headless.card import RingElementCard
 from rewrite.headless.db import make_card
 from rewrite.headless.state import GameState, Player, Slot
 from rewrite.new_renderer import NewRenderer
+from rewrite.rendering import FONT_SIZE, create_scene_target, render_scene
 from rewrite.settings import CACHE_DIR, FONT_PATH, WINDOW_SIZE
 from rewrite.formula_renderer import TypstFormulaRenderer
 
@@ -41,13 +45,17 @@ def make_preview_state():
         gs.add_card(make_card("spells", "localize")),
     ]
     gs.hands["p2"] = [element(v) for v in (1, 3, 4, 5, 2)]
+    gs.hands["p2"].extend([element(12, ZZ()), gs.add_card(make_card("operators", "addition"))])
     for pid in pids:
         gs.decks[pid] = [element(v % 6) for v in range(12)]
+        for index, name in ((2, "subtraction"), (5, "multiplication"), (8, "addition")):
+            gs.decks[pid].insert(index, gs.add_card(make_card("operators", name)))
     gs.boards["p1"][1].content = element(2)
     gs.boards["p1"][2].content = element(3)
     gs.boards["p2"][2].content = element(5)
     gs.boards["p2"][4].content = element(0)
     gs.discard_piles["p2"].append(gs.add_card(make_card("operators", "inversion")))
+    gs.start_turn("p1")
     return gs
 
 
@@ -65,6 +73,7 @@ def save_frame(target, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--card-style", choices=("zen", "classic"), default="zen")
     parser.add_argument("--capture", type=Path, help="save a completed frame and exit")
     parser.add_argument("--exercise", action="store_true", help="with --capture, also check draw/operator synchronization")
     args = parser.parse_args()
@@ -74,19 +83,24 @@ def main():
     rl.set_config_flags(rl.ConfigFlags.FLAG_WINDOW_RESIZABLE | rl.ConfigFlags.FLAG_MSAA_4X_HINT)
     rl.set_trace_log_level(rl.TraceLogLevel.LOG_WARNING)
     rl.init_window(*WINDOW_SIZE, "Mathcards")
+    rl.set_exit_key(0)
     rl.set_target_fps(60)
-    font = rl.load_font_ex(FONT_PATH, 48, None, 0) if Path(FONT_PATH).exists() else rl.get_font_default()
+    font = rl.load_font_ex(FONT_PATH, FONT_SIZE, None, 0) if Path(FONT_PATH).exists() else rl.get_font_default()
     own_font = Path(FONT_PATH).exists()
-    if own_font:
-        rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-    target = rl.load_render_texture(NewRenderer.WIDTH, NewRenderer.HEIGHT)
-    rl.set_texture_filter(target.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+    rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+    target = create_scene_target(NewRenderer.WIDTH, NewRenderer.HEIGHT)
     tfr = TypstFormulaRenderer(cache_directory=CACHE_DIR)
-    renderer = NewRenderer(tfr, font)
+    renderer = NewRenderer(tfr, font, card_visual=ZenCardVisual if args.card_style == "zen" else CardVisual)
     start = monotonic()
     stage = 0
     gs = make_preview_state()
     renderer.sync(gs)
+    bot = RandomBot("p2")
+    next_bot_move = 0.0
+    overlay = None
+    # pyray requires a C null pointer to use Raylib's default vertex shader.
+    fragment_shader = str(Path(__file__).with_name("shaders") / "table_blur.fs")
+    blur = rl.load_shader(rl.ffi.NULL, fragment_shader)  # pyright: ignore[reportArgumentType]
     try:
         while not rl.window_should_close():
             action = None
@@ -94,7 +108,33 @@ def main():
             window_size = (rl.get_screen_width(), rl.get_screen_height())
             canvas_size = (renderer.WIDTH, renderer.HEIGHT)
             position = screen_to_canvas((mouse.x, mouse.y), window_size, canvas_size)
-            if args.capture:
+            escape = rl.is_key_pressed(rl.KeyboardKey.KEY_ESCAPE)
+            log_key = rl.is_key_pressed(rl.KeyboardKey.KEY_L)
+            right_click = rl.is_mouse_button_pressed(rl.MouseButton.MOUSE_BUTTON_RIGHT)
+            modal_frame = overlay is not None
+            if overlay is not None:
+                if escape or right_click or (log_key and overlay.entries is not None):
+                    overlay.unload()
+                    overlay = None
+                else:
+                    overlay.update()
+            elif not args.capture:
+                owner = renderer.discard_at(position) if right_click else None
+                if escape or log_key or owner is not None:
+                    renderer.card_manager.cancel()
+                    if log_key:
+                        entries = [f"{'You' if pid == renderer.viewer else 'Opponent'} converted {description}"
+                                   for pid, description in gs.conversion_history]
+                        overlay = TableOverlay("Conversion history", renderer, entries=entries)
+                    elif owner is not None:
+                        title = "Your discard pile" if owner == renderer.viewer else "Opponent discard pile"
+                        overlay = TableOverlay(title, renderer, gs.discard_piles[owner])
+                    else:
+                        overlay = TableOverlay("Paused", renderer)
+                    overlay.update()
+                    modal_frame = True
+            human_input = not (modal_frame or args.capture or gs.winner or gs.turn != renderer.viewer)
+            if not human_input:
                 renderer.update(rl.get_frame_time())
                 drop = None
             else:
@@ -108,45 +148,59 @@ def main():
             if drop is not None:
                 action = renderer.action_for_drop(drop)
                 if action is None:
-                    renderer.message = "Drop onto a slot on your board     D  Draw     E  End turn     R  Reset"
-            if (rl.is_key_pressed(rl.KeyboardKey.KEY_ENTER)
+                    renderer.message = "Drop onto your board or the ring."
+            elif human_input and rl.is_key_pressed(rl.KeyboardKey.KEY_C):
+                action = renderer.conversion_action()
+                if action is None:
+                    renderer.message = "Hover over an element in your hand or on your board."
+            if human_input and (rl.is_key_pressed(rl.KeyboardKey.KEY_ENTER)
                     or (rl.is_mouse_button_pressed(rl.MouseButton.MOUSE_BUTTON_LEFT)
                         and renderer.confirmation_at(position))):
                 action = renderer.selection_action()
-            if rl.is_key_pressed(rl.KeyboardKey.KEY_D):
+            if human_input and rl.is_key_pressed(rl.KeyboardKey.KEY_D):
                 action = DrawCardAction(renderer.viewer)
-            if rl.is_key_pressed(rl.KeyboardKey.KEY_E):
-                action = EndTurnAction(gs.turn)
-            if rl.is_key_pressed(rl.KeyboardKey.KEY_R):
+            if human_input and rl.is_key_pressed(rl.KeyboardKey.KEY_E):
+                action = EndTurnAction(renderer.viewer)
+            if not modal_frame and not args.capture and rl.is_key_pressed(rl.KeyboardKey.KEY_R):
                 action = None
                 gs = make_preview_state()
                 renderer.sync(gs)
+                renderer.message = ""
+            elif not modal_frame and not args.capture and gs.turn == bot.player_id and gs.winner is None:
+                if monotonic() >= next_bot_move:
+                    action = bot.choose(gs)
             if action is not None:
                 ok, reason = action.can_apply(gs)
                 if ok:
                     action.apply(gs)
+                    next_bot_move = monotonic() + 1.1
                     renderer.sync(gs)
-                    renderer.message = f"{type(action).__name__} applied     D  Draw     E  End turn     R  Reset"
+                    renderer.message = ""
                 else:
-                    renderer.message = f"{reason}     E  End turn     R  Reset"
-            rl.begin_texture_mode(target)
-            renderer.render()
-            rl.end_texture_mode()
+                    renderer.message = reason or "Cannot play that card."
+            render_scene(target, renderer)
             rl.begin_drawing()
             rl.clear_background(rl.Color(13, 30, 25, 255))
             viewport_x, viewport_y, scale = canvas_viewport(window_size, canvas_size)
             w, h = renderer.WIDTH * scale, renderer.HEIGHT * scale
+            if overlay is not None:
+                rl.begin_shader_mode(blur)
             rl.draw_texture_pro(
-                target.texture, rl.Rectangle(0, 0, renderer.WIDTH, -renderer.HEIGHT),
+                target.texture, rl.Rectangle(0, 0, target.texture.width, -target.texture.height),
                 rl.Rectangle(viewport_x, viewport_y, w, h),
                 rl.Vector2(0, 0), 0, rl.WHITE,
             )
+            if overlay is not None:
+                rl.end_shader_mode()
+                rl.begin_mode_2d(rl.Camera2D(rl.Vector2(viewport_x, viewport_y), rl.Vector2(0, 0), 0, scale))
+                overlay.draw()
+                rl.end_mode_2d()
             rl.end_drawing()
             if args.capture and renderer.ready and renderer.card_manager.at_rest:
                 errors = [f.error for c in renderer.card_pool.values()
                           for f in (c.formula, c.ring_formula) if f is not None and f.error]
-                assert renderer.ring_formula is not None
-                if errors or renderer.ring_formula.error:
+                assert renderer.ring_formula is not None and renderer.category_formula is not None
+                if errors or renderer.ring_formula.error or renderer.category_formula.error:
                     raise RuntimeError("Formula generation failed; see diagnostics above")
                 path = args.capture if stage == 0 else args.capture.with_stem(args.capture.stem + "_after")
                 save_frame(target, path)
@@ -161,11 +215,17 @@ def main():
                 assert len(gs.hands["p1"]) == hand_size + 1 and drawn in renderer.card_pool
                 assert all(renderer.card_pool[cid] is visual for cid, visual in old_visuals.items())
                 op = next(cid for cid in gs.hands["p1"] if gs.all_cards[cid].name == "multiplication")
-                targets = [gs.boards["p1"][i].content for i in (1, 2)]
-                PlayOpCardAction("p1", op, targets).apply(gs) # pyright: ignore[reportArgumentType]
+                targets = []
+                for i in (1, 2):
+                    target_id = gs.boards["p1"][i].content
+                    assert target_id is not None
+                    targets.append(target_id)
+                PlayOpCardAction("p1", op, targets).apply(gs)
                 renderer.sync(gs)
                 result_id = gs.boards["p1"][1].content
-                assert gs.all_cards[result_id].current_value == 0 # pyright: ignore[reportArgumentType, reportAttributeAccessIssue]
+                assert result_id is not None
+                result = gs.all_cards[result_id]
+                assert isinstance(result, RingElementCard) and result.current_value == 0
                 assert result_id in renderer.card_pool and result_id not in old_visuals
                 assert gs.players["p1"].n_actions_left == 1
                 renderer.message = "Verified draw + multiplication    2 x 3 = 0 in Z/6    One action remaining"
@@ -174,6 +234,9 @@ def main():
             if args.capture and monotonic() - start > 60:
                 raise TimeoutError("Preview did not finish loading within 60 seconds")
     finally:
+        if overlay is not None:
+            overlay.unload()
+        rl.unload_shader(blur)
         renderer.unload()
         tfr.shutdown()
         rl.unload_render_texture(target)

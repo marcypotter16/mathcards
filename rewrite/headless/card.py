@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from mathematics.base import CommUnitRing
+from mathematics.ring import Frac, LocalizationElement, ZZn
 
 if TYPE_CHECKING:
     from rewrite.headless.state import GameState
@@ -29,6 +30,17 @@ class RingElementCard(Card):
     ring: CommUnitRing
     current_value: Any
     base_value: Any
+
+    @property
+    def is_zero(self) -> bool:
+        value = self.current_value
+        if isinstance(self.ring, LocalizationElement) and isinstance(self.ring.ring, ZZn):
+            # a/s^k vanishes if some power of s annihilates a modulo n.
+            n = self.ring.ring.n
+            return (value.num * pow(self.ring.inverted_el, n.bit_length(), n)) % n == 0
+        if isinstance(value, Frac):
+            return value.num == value.ring.zero
+        return value == self.ring.zero
 
 
 @dataclass
