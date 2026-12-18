@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
+from math import gcd
 from typing import TYPE_CHECKING, Any
 
 from mathematics.base import Category
-from mathematics.ring import ZZ, LocalizationElement
+from mathematics.ring import ZZ, ZZn, Frac, LocalizationElement
+from mathematics.ring_maps import inverse
 from rewrite.headless.card import (
     Card,
     CardId,
+    ChangeRingCard,
+    QuotientCard,
+    ProductCard,
+    TensorCard,
     OperatorCard,
     RingElementCard,
     SpellCard,
@@ -40,14 +47,51 @@ def multiplication_fn(cards: list[RingElementCard]) -> Any:
 
 def inversion_fn(cards: list[RingElementCard]) -> Any:
     card = cards[0]
-    # ZZ has no finite element table for the generic mult_inv implementation.
-    if isinstance(card.ring, ZZ):
-        result = card.current_value if card.current_value in (-1, 1) else None
-    else:
-        result = card.ring.mult_inv(card.current_value)
-    if result is None:
-        raise ValueError(f"{card.current_value} is not invertible in {card.ring}")
-    return result
+    return inverse(card.current_value, card.ring)
+
+
+def is_nonunit(card: RingElementCard) -> bool:
+    try:
+        inverse(card.current_value, card.ring)
+    except (ValueError, ZeroDivisionError):
+        return True
+    return False
+
+
+def integer_representative(value) -> int:
+    if isinstance(value, Frac):
+        if type(value.num) is not int or type(value.denom) is not int:
+            raise ValueError("this fraction has no numeric integer representative")
+        return value.num // value.denom
+    if type(value) is not int:
+        raise ValueError("this card has no integer representative")
+    return value
+
+
+def can_view_as_integers(gs: GameState, targets: list[CardId]) -> Validation:
+    elements = [card for cid in gs.in_play_cards()
+                if isinstance(card := gs.all_cards[cid], RingElementCard)]
+    if isinstance(gs.active_ring, ZZ) and all(card.ring == ZZ() for card in elements):
+        return False, "all cards and the active ring are already in ZZ"
+    try:
+        for cid in gs.in_play_cards():
+            card = gs.all_cards[cid]
+            if isinstance(card, RingElementCard):
+                integer_representative(card.current_value)
+    except ValueError as error:
+        return False, str(error)
+    return True, None
+
+
+def view_as_integers(gs: GameState, targets: list[CardId]) -> None:
+    values = {cid: integer_representative(card.current_value)
+              for cid in gs.in_play_cards() if isinstance(card := gs.all_cards[cid], RingElementCard)}
+    for cid, value in values.items():
+        card = gs.all_cards[cid]
+        assert isinstance(card, RingElementCard)
+        gs.all_cards[cid] = replace(card, ring=ZZ(), current_value=value, base_value=value)
+    gs.active_ring = ZZ()
+    gs.ring_maps.clear()
 
 
 def can_localize(gs: GameState, targets: list[CardId]) -> Validation:
@@ -60,6 +104,12 @@ def can_localize(gs: GameState, targets: list[CardId]) -> Validation:
         return False, "localization requires an element of the active ring"
     if card.is_zero:
         return False, "cannot localize at zero"
+    try:
+        localized = LocalizationElement(gs.active_ring, card.current_value)
+        if localized.zero == localized.one:
+            return False, "localization would produce the zero ring"
+    except (ValueError, TypeError, ArithmeticError, NotImplementedError) as error:
+        return False, str(error)
     return True, None
 
 
@@ -89,6 +139,11 @@ ALL_BASE_CARDS = {
         ),
     },
     "spells": {
+        "direct product": ProductCard("R x S"),
+        "tensor product": TensorCard("Tensor Product"),
+        "quotient by": QuotientCard("quotient by"),
+        "view as integers": SpellCard("view as integers", 0, view_as_integers, can_view_as_integers),
+        "change ring": ChangeRingCard("change ring"),
         "localize": SpellCard("localize", 1, localize, can_localize),
         "category cring": SpellCard("category cring", 0, category_cring),
     },

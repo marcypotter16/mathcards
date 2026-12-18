@@ -5,10 +5,18 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from mathematics.base import Category, CommUnitRing
-from mathematics.canonical_maps import Conversion
+from mathematics.ring import IntegerIdeal, QQ, RingQuot, ZZ, ZZn
+from mathematics.products import ProductQuotient, ProductRing
+from mathematics.ring_maps import ProductConstruction, RingMap, valid_element
+from mathematics.tensors import TensorConstruction, TensorRing
+from mathematics.simplification import IsomorphismChoice
 from rewrite.headless.card import (
     Arity,
     CardId,
+    ChangeRingCard,
+    QuotientCard,
+    ProductCard,
+    TensorCard,
     OperatorCard,
     RingElementCard,
     SpellCard,
@@ -139,6 +147,9 @@ class PlayOpCardAction(Action):
         targets = self._elements(gs)
         if any(target.ring != gs.active_ring for target in targets):
             return False, "convert targets into the active ring first"
+        from rewrite.headless.db import is_nonunit
+        if card.name == "inversion" and is_nonunit(targets[0]):
+            return True, None
         try:
             card.evaluate(targets)
         except (ValueError, ArithmeticError, NotImplementedError) as error:
@@ -148,6 +159,10 @@ class PlayOpCardAction(Action):
     def _apply(self, gs: GameState) -> None:
         operator = gs.all_cards[self.card_id]
         assert isinstance(operator, OperatorCard)
+        from rewrite.headless.db import is_nonunit
+        if operator.name == "inversion" and is_nonunit(self._elements(gs)[0]):
+            self._explode(gs)
+            return
         value = operator.evaluate(self._elements(gs))
         # Complete mathematical work before moving any cards.
         result = RingElementCard(str(value), gs.active_ring, value, value)
@@ -166,6 +181,42 @@ class PlayOpCardAction(Action):
                 assert location is not None
                 gs.boards[owner][location[1]].content = result_id if i == 0 else None
             gs.discard_piles[owner].append(cid)
+        gs.hands[self.player_id].remove(self.card_id)
+        gs.discard_piles[self.player_id].append(self.card_id)
+        gs.players[self.player_id].n_actions_left -= 1
+
+    def _explode(self, gs: GameState) -> None:
+        target = self.targets[0]
+        owner = gs.table_owner(target)
+        assert owner is not None
+        location = gs.find_on_board(target)
+        pending = gs.players[owner].cash_in
+        zone = [slot.content for slot in gs.boards[owner]] if location else list(pending)
+        start = location[1] if location else pending.index(target)
+        destroyed = []
+        from rewrite.headless.db import is_nonunit
+        frontier = [start]
+        visited = set()
+        while frontier:
+            index = frontier.pop()
+            if index in visited or not 0 <= index < len(zone):
+                continue
+            visited.add(index)
+            cid = zone[index]
+            card = gs.all_cards.get(cid) if cid is not None else None
+            if not isinstance(card, RingElementCard) or not is_nonunit(card):
+                continue
+            destroyed.append(cid)
+            frontier.extend((index - 1, index + 1))
+        for cid in destroyed:
+            if location:
+                slot = gs.find_on_board(cid)
+                assert slot is not None
+                gs.boards[owner][slot[1]].content = None
+            else:
+                pending.remove(cid)
+            gs.discard_piles[owner].append(cid)
+        gs.last_explosion = tuple(destroyed)
         gs.hands[self.player_id].remove(self.card_id)
         gs.discard_piles[self.player_id].append(self.card_id)
         gs.players[self.player_id].n_actions_left -= 1
@@ -217,6 +268,33 @@ class DrawCardAction(Action):
 
 
 @dataclass(frozen=True)
+class DiscardAndDrawAction(Action):
+    """Discard three selected hand cards, then draw two cards as one action."""
+
+    card_ids: tuple[CardId, ...]
+
+    def can_apply(self, gs: GameState) -> Validation:
+        ok, reason = _can_act(gs, self.player_id)
+        if not ok:
+            return ok, reason
+        if len(self.card_ids) != 3 or len(set(self.card_ids)) != 3:
+            return False, "select three distinct cards"
+        if any(cid not in gs.hands[self.player_id] for cid in self.card_ids):
+            return False, "all discarded cards must be in your hand"
+        if len(gs.decks[self.player_id]) < 2:
+            return False, "not enough cards in the deck"
+        return True, None
+
+    def _apply(self, gs: GameState) -> None:
+        hand = gs.hands[self.player_id]
+        for cid in self.card_ids:
+            hand.remove(cid)
+            gs.discard_piles[self.player_id].append(cid)
+        hand.extend(gs.decks[self.player_id].pop() for _ in range(2))
+        gs.players[self.player_id].n_actions_left -= 1
+
+
+@dataclass(frozen=True)
 class EndTurnAction(Action):
     def can_apply(self, gs: GameState) -> Validation:
         return _can_act(gs, self.player_id, needs_action=False)
@@ -260,7 +338,7 @@ class CardRingConverted(Action):
     def _converted_value(self, gs: GameState):
         card = gs.all_cards[self.card_id]
         assert isinstance(card, RingElementCard)
-        morphism = Conversion.try_get(card.ring, self.to_ring)
+        morphism = gs.conversion_map(card.ring, self.to_ring)
         if morphism is None:
             raise ValueError(f"no canonical map from {card.ring} to {self.to_ring}")
         return morphism(card.current_value)
@@ -314,7 +392,184 @@ class ChangeRingAction(Action):
         gs.active_ring = self.ring
 
 
+@dataclass(frozen=True)
+class ApplyIsomorphismAction(Action):
+    """Transport cards in the active ring using a registry-verified isomorphism."""
+
+    choice: IsomorphismChoice
+
+    def _transport(self, gs: GameState) -> dict[CardId, RingElementCard]:
+        if self.choice.source != gs.active_ring:
+            raise ValueError("the active ring has changed")
+        morphism = self.choice.build()
+        converted = {}
+        for cid, card in gs.all_cards.items():
+            if not isinstance(card, RingElementCard) or card.ring != gs.active_ring:
+                continue
+            if not all(valid_element(value, card.ring) for value in (card.current_value, card.base_value)):
+                raise ValueError(f"{card.name} has an invalid value in the active ring")
+            converted[cid] = replace(
+                card, ring=self.choice.target,
+                current_value=morphism(card.current_value), base_value=morphism(card.base_value),
+            )
+        return converted
+
+    def can_apply(self, gs: GameState) -> Validation:
+        ok, reason = _can_act(gs, self.player_id, needs_action=False)
+        if not ok:
+            return ok, reason
+        try:
+            self._transport(gs)
+        except (ValueError, TypeError, ArithmeticError, NotImplementedError) as error:
+            return False, str(error)
+        return True, None
+
+    def _apply(self, gs: GameState) -> None:
+        gs.all_cards.update(self._transport(gs))
+        gs.active_ring = self.choice.target
+        gs.ring_maps.append(self.choice)
+        gs.conversion_history.append(
+            (self.player_id, f"the active ring from {self.choice.source} to {self.choice.target} by isomorphism")
+        )
+
+
+@dataclass(frozen=True)
+class PlayChangeRingAction(Action):
+    card_id: CardId
+    morphism: RingMap
+
+    def can_apply(self, gs: GameState) -> Validation:
+        ok, reason = _hand_card(gs, self.player_id, self.card_id, ChangeRingCard)
+        if not ok:
+            return ok, reason
+        if gs.active_cat != Category.CRing:
+            return False, "change ring requires the commutative-ring category"
+        if self.morphism.source != gs.active_ring:
+            return False, "the source ring has changed"
+        if self.morphism.target == gs.active_ring:
+            return False, "choose a different ring"
+        try:
+            self.morphism.build()
+        except (ValueError, TypeError, ArithmeticError, NotImplementedError) as error:
+            return False, str(error)
+        return True, None
+
+    def _apply(self, gs: GameState) -> None:
+        converted = gs.convert_all_elements(self.morphism)
+        for cid, value in converted.items():
+            card = gs.all_cards[cid]
+            assert isinstance(card, RingElementCard)
+            gs.all_cards[cid] = replace(
+                card, ring=self.morphism.target, current_value=value, base_value=value,
+            )
+        gs.active_ring = self.morphism.target
+        gs.ring_maps.append(self.morphism)
+        gs.hands[self.player_id].remove(self.card_id)
+        gs.discard_piles[self.player_id].append(self.card_id)
+        gs.players[self.player_id].n_actions_left -= 1
+
+
+@dataclass(frozen=True)
+class PlayProductAction(Action):
+    card_id: CardId
+    factor: CommUnitRing
+    card_type = ProductCard
+
+    def construction(self, gs: GameState) -> ProductConstruction | TensorConstruction:
+        return ProductConstruction(gs.active_ring, ProductRing(gs.active_ring, self.factor))
+
+    def can_apply(self, gs: GameState) -> Validation:
+        ok, reason = _hand_card(gs, self.player_id, self.card_id, self.card_type)
+        if not ok:
+            return ok, reason
+        if type(gs.all_cards[self.card_id]) is not self.card_type:
+            return False, "choose the matching construction"
+        if gs.active_cat != Category.CRing:
+            return False, "direct product requires the commutative-ring category"
+        if not isinstance(self.factor, (ZZ, QQ, ZZn)):
+            return False, "choose ZZ, QQ, a modulus or the zero ring"
+        try:
+            self.construction(gs)
+        except ValueError as error:
+            return False, str(error)
+        return True, None
+
+    def _apply(self, gs: GameState) -> None:
+        choice = self.construction(gs)
+        converted = gs.convert_all_elements(choice)
+        for cid, value in converted.items():
+            card = gs.all_cards[cid]
+            assert isinstance(card, RingElementCard)
+            gs.all_cards[cid] = replace(card, ring=choice.target, current_value=value, base_value=value)
+        gs.active_ring = choice.target
+        gs.ring_maps.append(choice)
+        gs.hands[self.player_id].remove(self.card_id)
+        gs.discard_piles[self.player_id].append(self.card_id)
+        gs.players[self.player_id].n_actions_left -= 1
+        gs.conversion_history.append((self.player_id, f"the active ring to {choice.target}"))
+
+
+class PlayTensorAction(PlayProductAction):
+    card_type = TensorCard
+
+    def construction(self, gs: GameState) -> TensorConstruction:
+        return TensorConstruction(gs.active_ring, TensorRing(gs.active_ring, self.factor))
+
+
+@dataclass(frozen=True)
+class PlayQuotientAction(Action):
+    card_id: CardId
+    generators: tuple[int, ...]
+    right_generators: tuple[int, ...] | None = None
+
+    def quotient(self, gs: GameState) -> RingMap:
+        if not self.generators or any(type(value) is not int for value in self.generators):
+            raise ValueError("enter at least one integer generator")
+        if isinstance(gs.active_ring, ProductRing):
+            right = self.right_generators if self.right_generators is not None else self.generators
+            if not right or any(type(value) is not int for value in right):
+                raise ValueError("enter integer generators for both factors")
+            if not any(self.generators) and not any(right):
+                raise ValueError("choose a nonzero ideal")
+            target = ProductQuotient(gs.active_ring, self.generators, right)
+        else:
+            if self.right_generators is not None:
+                raise ValueError("a second ideal requires a product ring")
+            ideal = IntegerIdeal(set(self.generators), gs.active_ring)
+            if ideal.generator == 0:
+                raise ValueError("choose a nonzero ideal or subgroup")
+            target = RingQuot(gs.active_ring, ideal)
+        result = RingMap(gs.active_ring, target, (target.one,))
+        result.build()
+        return result
+
+    def can_apply(self, gs: GameState) -> Validation:
+        ok, reason = _hand_card(gs, self.player_id, self.card_id, QuotientCard)
+        if not ok:
+            return ok, reason
+        try:
+            self.quotient(gs)
+        except (ValueError, TypeError, ArithmeticError, NotImplementedError) as error:
+            return False, str(error)
+        return True, None
+
+    def _apply(self, gs: GameState) -> None:
+        choice = self.quotient(gs)
+        converted = gs.convert_all_elements(choice)
+        for cid, value in converted.items():
+            card = gs.all_cards[cid]
+            assert isinstance(card, RingElementCard)
+            gs.all_cards[cid] = replace(card, ring=choice.target, current_value=value, base_value=value)
+        gs.active_ring = choice.target
+        gs.ring_maps.append(choice)
+        gs.hands[self.player_id].remove(self.card_id)
+        gs.discard_piles[self.player_id].append(self.card_id)
+        gs.players[self.player_id].n_actions_left -= 1
+
+
 type GameAction = (
     PlayCardToSlotAction | PlayOpCardAction | PlaySpellCardAction | DrawCardAction
-    | EndTurnAction | CardRingConverted | ChangeRingAction | CashInZeroAction
+    | EndTurnAction | CardRingConverted | ChangeRingAction | CashInZeroAction | PlayChangeRingAction
+    | DiscardAndDrawAction
+    | PlayQuotientAction | ApplyIsomorphismAction | PlayProductAction
 )

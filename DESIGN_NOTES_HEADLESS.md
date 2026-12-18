@@ -106,6 +106,16 @@ Card ring conversions are public moves, including conversions from a hand. Both 
 
 ## Networking later
 
+The current game starts in ZZ and offers integer, rational and modular rings.
+Polynomial destinations and sample cards are disabled. Quotient By opens a separate
+ideal or cyclic subgroup builder with integer generators, then forms a RingQuot.
+The gold recognition indicator allows an explicit, free change to a verified
+equivalent representation. View as Integers resets the active ring and all
+in-play number cards to ZZ, floors fractions, and clears the previous morphism
+chain. It supplies a way to construct larger moduli after returning to ZZ.
+Inversion destroys a nonunit and chains through adjacent nonunits on that board
+or within that cash-in tray. Units and empty slots stop the reaction.
+
 Once the local game works, reuse the same `Match` implementation on the server. Clients send action requests. The server validates and resolves them, then returns player-specific views.
 
 Existing serialization work can be reused at that boundary. The local bot can continue choosing actions directly without acting as a fake network server.

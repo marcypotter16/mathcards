@@ -1,7 +1,9 @@
 # from typing import *
 
-from collections.abc import Callable
+from abc import ABC
+from collections.abc import Callable, Iterable, Sequence
 from enum import StrEnum
+from itertools import product
 from math import ceil
 from typing import TYPE_CHECKING, TypeVar
 
@@ -22,7 +24,7 @@ class Category(StrEnum):
     AbGp    = "Abelian_Groups"
     CRing  = "Commutative_Rings"
 
-class AlgebraicStructure[T]:
+class AlgebraicStructure[T](ABC):
     def validate(self) -> None:
         raise NotImplementedError
 
@@ -106,6 +108,31 @@ class AlgebraicStructure[T]:
                 if ef != fe:
                     return False
         return True
+
+class DirectProduct(AlgebraicStructure):
+    def __init__(self, structures: Sequence[AlgebraicStructure]) -> None:
+        super().__init__()
+        self.structures = list(structures)
+        factors: list[Iterable[object]] = []
+        for structure in self.structures:
+            elements = getattr(structure, "elements", None)
+            if elements is None and (iterate := getattr(structure, "iter_elements", None)) is not None:
+                elements = iterate()
+            if not isinstance(elements, Iterable):
+                raise ValueError("Each factor must have enumerable elements")
+            factors.append(elements)
+        self.elements = list(product(*factors))
+
+    def validate(self) -> None:
+        for structure in self.structures:
+            structure.validate()
+
+    @property
+    def typst_str(self) -> str:
+        return " times ".join(s.typst_str for s in self.structures)
+
+    def __repr__(self) -> str:
+        return " x ".join(str(s) for s in self.structures)
 
 class NotAbelian(ValueError):
     pass
@@ -249,11 +276,23 @@ class CommUnitRing[T](AbelianGroup[T]):
 
     def divides(self, e1: T, e2: T) -> T | None:
         """If e1 divides e2 it returns x such that e1 * x = e2, otherwise returns None"""
-        for e in self.elements:
-            prod = self.multiply(e1, e)
+        for el in self.elements:
+            prod = self.multiply(e1, el)
             if prod == e2:
-                return prod
+                return el
         return None
+
+class ElementalTensor:
+    def __init__(self, elements) -> None:
+        self.elements = elements
+
+    @property
+    def typst_str(self) -> str:
+        return " times.o ".join(el.typst_str for el in self.elements)
+
+class TensorProduct(CommUnitRing):
+    def __init__(self, factors: Sequence[CommUnitRing]) -> None:
+        self.factors = list(factors)
 
 
 class Ideal[T](AbelianGroup[T]):
@@ -292,7 +331,7 @@ class PrincipalIdeal[T](Ideal[T]):
     def typst_str(self) -> str:
         if hasattr(self.generator, "typst_str"):
             return f"({self.generator.typst_str})" # type: ignore
-        raise ValueError("Generator for some reason doesn't have typst str method")
+        return f"({self.generator})"
 
     def __repr__(self) -> str:
         return f"({self.generator})"

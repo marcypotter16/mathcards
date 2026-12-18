@@ -1,4 +1,76 @@
-# Graphical state preview
+# Local game and graphical state preview
+
+`python main.py` opens the title menu recovered from the shaders branch.
+**Play** starts a fresh local game against the random bot, with shuffled
+operation and spell decks, five cards in each hand, empty boards and ZZ as the active ring.
+The opening deal replaces the first player's initial turn draw.
+**Build Deck** saves the player's selection of operations and spells locally.
+Options is disabled.
+Use `python main.py --preview` to open the existing sample table directly;
+`--capture` also continues to use that sample for rendering checks.
+
+The recovered morphism constructor can be launched separately.
+
+```powershell
+.venv\Scripts\python.exe -m rewrite.morphism
+```
+
+This opens a demo from ZZ to ZZ/6. Click each image slot to open its element
+editor, then use Clear All, Close, or Confirm Morphism. Confirmation prints
+the generator-to-image mapping and closes the demo.
+
+The constructor uses the table's cream, green and gold palette. For another pair of rings, create
+`MorphismConstructorState(tfr, domain, codomain, on_complete=callback, font=font)`
+from `rewrite.morphism`. Call `update(dt)` before rendering, draw with
+`render()` in a 1600 by 1000 logical canvas, and call `unload()` on exit.
+The `closed` flag signals completion or cancellation. The callback receives
+the assigned images. Integer, fraction, and polynomial input widgets were
+recovered from the shaders branch. Confirmation validates a unital ring map,
+including the source's modulus or polynomial quotient relation.
+
+Click the **Change Ring** spell in hand to open the constructor above the blurred
+table. Select a destination with the arrow buttons and adjust a modular ring's
+modulus with the minus and plus buttons. Click an image to edit it. Casting
+discards the spell and costs one action. Cancelling leaves the game state intact.
+This spell requires CRing. Destinations include ZZ, QQ and modular rings.
+The current game starts in ZZ and omits polynomial cards and destinations.
+Unsupported source rings show a validation message.
+
+**Quotient By** opens its own ideal builder without selecting board cards.
+Type integer generators separated by commas. For instance, 6, 9 generates (3)
+in ZZ. In the additive category the same controls construct a cyclic subgroup.
+The preview shows the constructed quotient before casting. Cancel closes the
+builder without spending the spell or an action. Casting costs one action.
+The builder preserves the `RingQuot` and the entered generators. Its modular
+model handles arithmetic internally. Quotients of localized integers remove
+the inverted prime factors from the modulus. The builder requires a nonzero
+integer generator and rejects quotients that produce the zero ring. Available
+in-play elements convert through the quotient map.
+
+Click the gold **!** beside the active ring to inspect a recognized
+isomorphism. The panel shows the source, target, and canonical generator
+images. Apply it to transport cards whose ring matches the active ring in
+every zone, preserving their IDs and pending cash-ins. The change costs
+no action points and appears in the conversion log (**L**).
+
+**View as Integers** returns the active ring and all ring cards in both hands,
+boards and cash-in trays to ZZ. Residues use their stored representatives.
+Fractions use floor, including negative values. This spell clears the previous
+morphism chain. For example, return from ZZ/12 to ZZ, then enter 30 in the ideal builder to
+construct ZZ/30. Both spells cost one action and are available to the bot.
+
+**Inversion** in CRing inverts units. A nonunit target explodes into its owner's
+discard pile and triggers adjacent nonunits in both directions. Empty slots and
+units stop the reaction. Trays use their own left-to-right order. The operator
+is discarded and costs one action for the whole reaction.
+
+The latest morphism appears beside the central ring display. Casting automatically
+converts ring cards in both hands, both boards and cash-in trays wherever a map is
+available. Cards without a conversion retain their ring and value. Cards already
+in the destination ring become playable when the active ring matches.
+The ring-drop interaction remains available for individual conversions.
+Successive selected maps compose when converting a card from an earlier ring.
+The bot also chooses validated Change Ring moves.
 
 Run from the repository root.
 
@@ -7,8 +79,10 @@ Run from the repository root.
 ```
 
 - **D** draws a card for the local player through the headless action.
+- **Left-click your deck** to draw one card for one action.
+- **End turn** button passes the turn, including when you have no actions left.
 - **E** ends your turn. The opponent then chooses random legal moves.
-- **R** resets the sample state.
+- **R** starts a fresh game (or resets the sample with `--preview`).
 - **Left-drag** moves an element from your hand to a board slot.
 - **Click an operator or spell** in your hand to start selecting targets.
 - **Click board cards** to select them in order. Click again to deselect.
@@ -19,9 +93,11 @@ Run from the repository root.
 - **Drag your board zero to Cash in** to spend one action. Both players can target the visible card there. At the start of your next turn the tray is discarded and each remaining zero sells for five coins. Sell three to win the round.
 
 This is a rendering preview with element placement and operator/spell resolution.
-Both players draw up to two cards for free at turn start. A gold slot outline indicates a legal drop and red indicates
+In a regular match, each turn starts with a generated element from the active
+ring and a card from the player's deck if one is available. The scripted preview
+uses its sample decks. A gold slot outline indicates a legal drop and red indicates
 an illegal one. Rejected drops return the card to its hand position.
-The sample hand includes integer, fraction, and polynomial cards to exercise their
+The sample hand includes integer and fraction cards to exercise their
 appearance. Their printed rings are preserved, even when they differ from the
 active ring.
 

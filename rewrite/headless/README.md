@@ -32,7 +32,8 @@ Call `action.can_apply(state)` for a boolean and rejection reason.
 - Ring conversion is free and applies to the actor's hand or board cards while
   actions remain. It converts into the active ring and retains the card's ID.
   Ring-change steps are free effect helpers and are not ordinary legal moves.
-- Inverting a non-unit is rejected. No explosion mechanic has been introduced.
+- Inverting a nonunit destroys it and chains through adjacent nonunits in that
+  board or cash-in tray. Units and empty slots stop propagation.
 - Only `EndTurnAction` changes the turn and resets the next player's budget to
   three. Ordinary actions do not automatically end the turn. The future Match
   should submit an end-turn action when the budget reaches zero.

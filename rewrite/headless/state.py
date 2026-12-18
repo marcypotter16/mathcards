@@ -4,8 +4,23 @@ from dataclasses import dataclass, field
 from itertools import combinations, permutations
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from mathematics.base import Category, CommUnitRing
-from rewrite.headless.card import Card, CardId, OperatorCard, RingElementCard, SpellCard
+from mathematics.base import Category, CommUnitRing, Morphism
+from mathematics.canonical_maps import Conversion
+from mathematics.ring_maps import ProductConstruction, RingMap, ring_choices, suggested_map
+from mathematics.ring import ZZ, ZZn
+from mathematics.tensors import TensorConstruction
+from mathematics.simplification import IsomorphismChoice
+from rewrite.headless.card import (
+    Card,
+    CardId,
+    ChangeRingCard,
+    OperatorCard,
+    QuotientCard,
+    ProductCard,
+    TensorCard,
+    RingElementCard,
+    SpellCard,
+)
 
 if TYPE_CHECKING:
     from rewrite.headless.actions import GameAction
@@ -47,6 +62,53 @@ class GameState:
     active_cat:     Category
     winner: PlayerId | None = None
     conversion_history: list[tuple[PlayerId, str]] = field(default_factory=list)
+    ring_maps: list[RingMap | IsomorphismChoice | ProductConstruction | TensorConstruction] = field(default_factory=list)
+    last_explosion: tuple[CardId, ...] = ()
+    generate_elements: bool = True
+
+    def conversion_map(self, source: CommUnitRing, target: CommUnitRing, *,
+                       through: RingMap | ProductConstruction | TensorConstruction | None = None) -> Morphism | None:
+        # Walk the played maps backwards to compose conversions across turns.
+        maps = self.ring_maps + [through] if through is not None else self.ring_maps
+        def find(current: CommUnitRing, stop: int) -> Morphism | None:
+            if source == current:
+                return Morphism(source, current, lambda value: value)
+            for i in range(stop - 1, -1, -1):
+                selected = maps[i]
+                if selected.target != current:
+                    continue
+                first = find(selected.source, i)
+                if first is not None:
+                    second = selected.build()
+                    return Morphism(source, current, lambda value: second(first(value)))
+            return Conversion.try_get(source, current)
+        return find(target, len(maps))
+
+    def convert_all_elements(self, choice: RingMap | ProductConstruction | TensorConstruction) -> dict[CardId, Any]:
+        """Prepare available conversions through the chosen map without mutation."""
+        target = choice.target
+        converted = {}
+        active_cards = self.in_play_cards()
+        for cid in active_cards:
+            card = self.all_cards[cid]
+            if not isinstance(card, RingElementCard) or card.ring == target:
+                continue
+            try:
+                morphism = self.conversion_map(card.ring, target, through=choice)
+                if morphism is not None:
+                    converted[cid] = morphism(card.current_value)
+            except (ValueError, TypeError, ArithmeticError, NotImplementedError):
+                # Partial canonical conversions can reject individual elements.
+                continue
+        return converted
+
+    def in_play_cards(self) -> set[CardId]:
+        active_cards: set[CardId] = set()
+        for pid in self.player_ids:
+            active_cards.update(self.hands[pid])
+            active_cards.update(self.players[pid].cash_in)
+            active_cards.update(slot.content for slot in self.boards[pid] if slot.content is not None)
+        return active_cards
 
     def start_turn(self, pid: PlayerId) -> None:
         self.turn = pid
@@ -60,8 +122,15 @@ class GameState:
         player.cash_in.clear()
         if player.zeros_sold >= 3:
             self.winner = pid
-        for _ in range(min(2, len(self.decks[pid]))):
+        if self.generate_elements:
+            self.draw_element(pid)
+        for _ in range(min(1 if self.generate_elements else 2, len(self.decks[pid]))):
             self.hands[pid].append(self.decks[pid].pop())
+
+    def draw_element(self, pid: PlayerId) -> None:
+        ring = self.active_ring
+        value = ring.get_random_element()
+        self.hands[pid].append(self.add_card(RingElementCard(str(value), ring, value, value)))
 
     def add_card(self, card: Card) -> CardId:
         """Register a new card. Callers place its ID in a zone afterwards."""
@@ -86,10 +155,15 @@ class GameState:
         from rewrite.headless.actions import (
             CardRingConverted,
             CashInZeroAction,
+            DiscardAndDrawAction,
             DrawCardAction,
             EndTurnAction,
             PlayCardToSlotAction,
+            PlayChangeRingAction,
             PlayOpCardAction,
+            PlayQuotientAction,
+            PlayProductAction,
+            PlayTensorAction,
             PlaySpellCardAction,
         )
 
@@ -99,11 +173,30 @@ class GameState:
         candidates: list[GameAction] = [EndTurnAction(pid)]
         if self.players[pid].n_actions_left > 0:
             candidates.append(DrawCardAction(pid))
+            if len(self.hands[pid]) >= 3 and len(self.decks[pid]) >= 2:
+                candidates.extend(
+                    DiscardAndDrawAction(pid, tuple(cards))
+                    for cards in combinations(self.hands[pid], 3)
+                )
             candidates.extend(CashInZeroAction(pid, slot.content) for slot in self.boards[pid]
                               if slot.content is not None)
             for cid in self.hands[pid]:
                 card = self.all_cards[cid]
-                if isinstance(card, RingElementCard):
+                if isinstance(card, ProductCard):
+                    action_cls = PlayTensorAction if isinstance(card, TensorCard) else PlayProductAction
+                    factors = (ZZ(), ZZn(2), ZZn(3), ZZn(5))
+                    candidates.extend(action_cls(pid, cid, factor) for factor in factors)
+                elif isinstance(card, QuotientCard):
+                    candidates.extend(PlayQuotientAction(pid, cid, (value,))
+                                      for value in (2, 3, 5, 6, 7, 12, 30))
+                elif isinstance(card, ChangeRingCard):
+                    for target in ring_choices(self.active_ring):
+                        try:
+                            choice = suggested_map(self.active_ring, target)
+                        except (ValueError, TypeError, ArithmeticError, NotImplementedError):
+                            continue
+                        candidates.append(PlayChangeRingAction(pid, cid, choice))
+                elif isinstance(card, RingElementCard):
                     candidates.extend(
                         PlayCardToSlotAction(pid, cid, index)
                         for index in range(len(self.boards[pid]))
@@ -141,11 +234,29 @@ class GameState:
     def can_play_card(self, card: CardId, player: PlayerId, **kwargs: Any) -> bool:
         from rewrite.headless.actions import (
             PlayCardToSlotAction,
+            PlayChangeRingAction,
             PlayOpCardAction,
+            PlayQuotientAction,
+            PlayProductAction,
+            PlayTensorAction,
             PlaySpellCardAction,
         )
 
         data = self.all_cards.get(card)
+        if isinstance(data, ProductCard):
+            factor = kwargs.get("factor")
+            construction = PlayTensorAction if isinstance(data, TensorCard) else PlayProductAction
+            return isinstance(factor, CommUnitRing) and construction(player, card, factor).can_apply(self)[0]
+        if isinstance(data, QuotientCard):
+            values = kwargs.get("generators")
+            right = kwargs.get("right_generators")
+            return (isinstance(values, (list, tuple))
+                    and (right is None or isinstance(right, (list, tuple)))
+                    and PlayQuotientAction(player, card, tuple(values),
+                                           None if right is None else tuple(right)).can_apply(self)[0])
+        if isinstance(data, ChangeRingCard):
+            choice = kwargs.get("morphism")
+            return isinstance(choice, RingMap) and PlayChangeRingAction(player, card, choice).can_apply(self)[0]
         if isinstance(data, RingElementCard):
             index = kwargs.get("slot_n")
             if type(index) is not int:

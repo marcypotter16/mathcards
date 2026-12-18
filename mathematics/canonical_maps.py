@@ -1,7 +1,11 @@
 from collections.abc import Callable
+from typing import cast
 
 from mathematics.base import CommUnitRing, Morphism
 from mathematics.poly import Polynomial
+from mathematics.products import ProductRing
+from mathematics.ring_maps import scalar_map
+from mathematics.tensors import TensorRing
 from mathematics.ring import (
     QQ,
     ZZ,
@@ -10,6 +14,7 @@ from mathematics.ring import (
     LocalizationElement,
     LocalizationPrimeIdeal,
     PolyRing,
+    RingQuot,
     ZZn,
 )
 
@@ -27,11 +32,25 @@ class Conversion:
     def try_get(cls, 
                 source: CommUnitRing, 
                 target: CommUnitRing) -> Morphism | None:
+        if isinstance(target, TensorRing):
+            try:
+                return scalar_map(source, target)
+            except ValueError:
+                return None
+        if isinstance(target, ProductRing):
+            try:
+                return scalar_map(source, target)
+            except ValueError:
+                if source == target.left:
+                    return Morphism(source, target, lambda value: (value, target.right.zero))
+                if source == target.right:
+                    return Morphism(source, target, lambda value: (target.left.zero, value))
+                return None
         for condition, build_morphism in cls._registry:
             if condition(source, target):
                 return build_morphism(source, target)
         # Follow the target's construction, composing only registered maps.
-        if isinstance(target, (LocalizationElement, LocalizationPrimeIdeal)):
+        if isinstance(target, (LocalizationElement, LocalizationPrimeIdeal, RingQuot)):
             intermediate = target.ring
         elif isinstance(target, PolyRing):
             intermediate = target.coefficient_ring
@@ -47,6 +66,12 @@ class Conversion:
         return None
 
 
+Conversion.register(
+    condition=lambda source, target: isinstance(target, RingQuot) and source == target.ring,
+    build_morphism=lambda source, target: Morphism(source, target, cast(RingQuot, target).reduce_mod),
+)
+
+
 def _qq_to_integer_localization(value, target: CommUnitRing):
     """Convert a rational element when its denominator is inverted in target."""
     if not isinstance(target, LocalizationElement):
@@ -55,7 +80,7 @@ def _qq_to_integer_localization(value, target: CommUnitRing):
         raise TypeError(f"Expected a rational fraction, got {type(value).__name__}")
     if not target.validate_element(value):
         raise ValueError(f"{value} is not an element of {target}")
-    return Frac(value.num, value.denom, target.ring)
+    return target.element(value.num, value.denom)
 
 
 Conversion.register(
@@ -100,7 +125,8 @@ Conversion.register(
     build_morphism=lambda source, target: Morphism(
         source,
         target,
-        lambda value: Frac(value, source.one, source),
+        lambda value: (target.element(value) if isinstance(target, LocalizationElement)
+                       else Frac(value, source.one, source)),
     )
 )
 
@@ -136,8 +162,8 @@ if __name__ == "__main__":
     embedded_one = localization_map(one)
     embedded_x = localization_map(x)
     print(embedded_one)
-    assert embedded_one == Frac(one, zx.one, zx)
-    assert embedded_x == Frac(x, zx.one, zx)
+    assert embedded_one == localization.element(one)
+    assert embedded_x == localization.element(x)
     assert localization.validate_element(embedded_one)
     assert localization.validate_element(embedded_x)
 
@@ -148,4 +174,4 @@ if __name__ == "__main__":
 
     composed = Conversion.try_get(ZZ(), localization)
     assert composed is not None
-    assert composed(2) == Frac(Polynomial({0: 2}, z), zx.one, zx)
+    assert composed(2) == localization.element(Polynomial({0: 2}, z))

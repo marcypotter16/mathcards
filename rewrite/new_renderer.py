@@ -1,7 +1,9 @@
 """One card pool and layout functions. This module never applies game actions."""
 
 import pyray as rl
+from math import cos, sin, tau
 
+from mathematics.simplification import RingIsomorphismRegistry
 from rewrite.card_effects import CardEffects
 from rewrite.card_manager import CardClick, CardDrop, CardManager
 from rewrite.card_visual import CardVisual, Formula, ZenCardVisual, text
@@ -12,8 +14,14 @@ from rewrite.headless.actions import (
     PlayCardToSlotAction,
     PlayOpCardAction,
     PlaySpellCardAction,
+    PlayChangeRingAction,
+    DiscardAndDrawAction,
+    PlayQuotientAction,
+    PlayProductAction,
+    DrawCardAction,
+    EndTurnAction,
 )
-from rewrite.headless.card import OperatorCard, RingElementCard, SpellCard
+from rewrite.headless.card import ChangeRingCard, ProductCard, QuotientCard, OperatorCard, RingElementCard, SpellCard
 from rewrite.headless.state import GameState
 from rewrite.settings import ASSET_DIR
 
@@ -36,8 +44,10 @@ def compute_hand_layout(count, center_x=800, base_y=840, max_width=1020):
 class NewRenderer:
     WIDTH, HEIGHT = 1600, 1000
     RING_BOUNDS = (650, 422, 300, 66)
+    ISOMORPHISM_BOUNDS = (962, 437, 36, 36)
     CASH_BOUNDS = (28, 747, 250, 184)
     OPPONENT_CASH_TOP = 16
+    END_TURN_BOUNDS = (1290, 110, 190, 48)
 
     def __init__(self, tfr: TypstFormulaRenderer, font, viewer="p1", *,
                  card_visual: type[CardVisual] = ZenCardVisual):
@@ -52,6 +62,7 @@ class NewRenderer:
         rl.set_texture_filter(self.back, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
         self.ring_formula = None
         self.ring_source = None
+        self.isomorphisms = ()
         self.category_formula = None
         self.category_source = None
         self.message = ""
@@ -59,11 +70,27 @@ class NewRenderer:
         self.selected_card: int | None = None
         self.selected_targets: list[int] = []
         self.pending_cards: set[int] = set()
+        self.discard_selection = False
+        self.discard_selected: list[int] = []
+        self.morphism_formula = None
+        self.morphism_source = None
+        self.explosion_source = ()
+        self.explosion_positions = []
+        self.explosion_time = 0.0
 
     def sync(self, gs: GameState):
         self.gs = gs
+        if gs.last_explosion != self.explosion_source:
+            self.explosion_source = gs.last_explosion
+            self.explosion_positions = [
+                (self.card_pool[cid].pose.x, self.card_pool[cid].pose.y)
+                for cid in gs.last_explosion if cid in self.card_pool
+            ]
+            self.explosion_time = 0.65
         self.selected_card = None
         self.selected_targets.clear()
+        self.discard_selection = False
+        self.discard_selected.clear()
         # Hidden hands/decks need only a shared card back, not formula textures.
         visible = set(gs.hands[self.viewer])
         self.pending_cards = {cid for player in gs.players.values() for cid in player.cash_in}
@@ -77,7 +104,7 @@ class NewRenderer:
         self.card_effects.retain(visible)
         playable = {
             action.card_id for action in gs.get_legal_moves(self.viewer)
-            if isinstance(action, (PlayCardToSlotAction, PlayOpCardAction, PlaySpellCardAction))
+            if isinstance(action, (PlayCardToSlotAction, PlayOpCardAction, PlaySpellCardAction, PlayChangeRingAction, PlayQuotientAction, PlayProductAction))
         }
         for cid in visible:
             if cid in self.card_pool:
@@ -112,11 +139,18 @@ class NewRenderer:
             order.append(cid)
         self.card_manager.sync(order, hand, [])
         self._set_interaction_targets()
+        source = gs.ring_maps[-1].typst_str if gs.ring_maps else None
+        if source != self.morphism_source:
+            if self.morphism_formula:
+                self.morphism_formula.unload()
+            self.morphism_source = source
+            self.morphism_formula = Formula(self.tfr, source) if source else None
         if gs.active_ring.typst_str != self.ring_source:
             if self.ring_formula:
                 self.ring_formula.unload()
             self.ring_source = gs.active_ring.typst_str
             self.ring_formula = Formula(self.tfr, self.ring_source)
+            self.isomorphisms = RingIsomorphismRegistry.recognize(gs.active_ring)
         if gs.active_cat.name != self.category_source:
             if self.category_formula:
                 self.category_formula.unload()
@@ -127,6 +161,7 @@ class NewRenderer:
     def ready(self):
         return (self.ring_formula is not None and self.ring_formula.future is None
                 and self.category_formula is not None and self.category_formula.future is None
+                and (self.morphism_formula is None or self.morphism_formula.future is None)
                 and all(card.ready for card in self.card_pool.values()))
 
     @staticmethod
@@ -163,6 +198,20 @@ class NewRenderer:
         x, y, w, h = self.CASH_BOUNDS
         return position is not None and x <= position[0] <= x+w and y <= position[1] <= y+h
 
+    def isomorphism_at(self, position) -> bool:
+        return bool(self.isomorphisms and position is not None and rl.check_collision_point_rec(
+            rl.Vector2(*position), rl.Rectangle(*self.ISOMORPHISM_BOUNDS)))
+
+    def table_action_at(self, position):
+        if position is None:
+            return None
+        x, y, width, height = self.END_TURN_BOUNDS
+        if x <= position[0] <= x+width and y <= position[1] <= y+height:
+            return EndTurnAction(self.viewer)
+        if 140 <= position[0] <= 266 and 504 <= position[1] <= 696:
+            return DrawCardAction(self.viewer)
+        return None
+
     def cash_bounds(self, owner):
         x, y, w, h = self.CASH_BOUNDS
         return x, y if owner == self.viewer else self.OPPONENT_CASH_TOP, w, h
@@ -196,6 +245,8 @@ class NewRenderer:
         hand = gs.hands[self.viewer]
         self.card_manager.hoverable = set(hand)
         self.card_manager.draggable = set()
+        if self.discard_selection:
+            return
         if self.selected_card is not None:
             self.card_manager.hoverable.update(self.pending_cards)
             self.card_manager.hoverable.update(
@@ -212,7 +263,14 @@ class NewRenderer:
     def cancel_selection(self):
         self.selected_card = None
         self.selected_targets.clear()
+        self.discard_selection = False
+        self.discard_selected.clear()
         self.card_manager.cancel()
+        self._set_interaction_targets()
+
+    def begin_discard_selection(self):
+        self.cancel_selection()
+        self.discard_selection = True
         self._set_interaction_targets()
 
     def select_card(self, cid):
@@ -223,7 +281,13 @@ class NewRenderer:
             self.message = "You can play cards only on your turn, while actions remain."
             return
         card = gs.all_cards[cid]
-        if cid in gs.hands[self.viewer] and isinstance(card, (OperatorCard, SpellCard)):
+        if self.discard_selection:
+            if cid in self.discard_selected:
+                self.discard_selected.remove(cid)
+            elif cid in gs.hands[self.viewer] and len(self.discard_selected) < 3:
+                self.discard_selected.append(cid)
+            return
+        if cid in gs.hands[self.viewer] and isinstance(card, (OperatorCard, SpellCard, ChangeRingCard, QuotientCard, ProductCard)):
             if cid == self.selected_card:
                 self.cancel_selection()
             else:
@@ -242,18 +306,25 @@ class NewRenderer:
                 self.selected_targets.append(cid)
 
     def selection_action(self):
-        if self.gs is None or self.selected_card is None:
+        if self.gs is None:
+            return None
+        if self.discard_selection:
+            return DiscardAndDrawAction(self.viewer, tuple(self.discard_selected))
+        if self.selected_card is None:
             return None
         card = self.gs.all_cards[self.selected_card]
+        if isinstance(card, (ChangeRingCard, QuotientCard, ProductCard)):
+            return None
         action_cls = PlayOpCardAction if isinstance(card, OperatorCard) else PlaySpellCardAction
         return action_cls(self.viewer, self.selected_card, list(self.selected_targets))
 
     def confirmation_at(self, position):
-        return (self.selected_card is not None and position is not None
+        return ((self.selected_card is not None or self.discard_selection) and position is not None
                 and 1090 <= position[0] <= 1240 and 30 <= position[1] <= 85)
 
     def update(self, dt: float = 0, position=None, *, pressed=False, down=False, released=False, cancel=False):
         self.frame_dt = dt
+        self.explosion_time = max(0, self.explosion_time - dt)
         # Bake before the main render target is active. No nested texture modes.
         for card in self.card_pool.values():
             card.update()
@@ -261,6 +332,8 @@ class NewRenderer:
             self.ring_formula.update()
         if self.category_formula:
             self.category_formula.update()
+        if self.morphism_formula:
+            self.morphism_formula.update()
         self.pointer = position
         if cancel:
             self.cancel_selection()
@@ -316,26 +389,45 @@ class NewRenderer:
         budget = gs.players[gs.turn].n_actions_left
         for i in range(gs.ACTIONS_PER_TURN):
             rl.draw_circle(1300 + i * 27, 80, 6, GOLD if i < budget else LINE)
+        end_turn = EndTurnAction(self.viewer)
+        enabled, _ = end_turn.can_apply(gs)
+        rect = rl.Rectangle(*self.END_TURN_BOUNDS)
+        hovered = enabled and isinstance(self.table_action_at(self.pointer), EndTurnAction)
+        fill = CREAM if hovered else GOLD if enabled else LINE
+        rl.draw_rectangle_rounded(rect, 0.15, 8, fill)
+        label = "End turn"
+        size = rl.measure_text_ex(self.font, label, 21, 0.6)
+        text(self.font, label, rect.x+(rect.width-size.x)/2, rect.y+(rect.height-size.y)/2,
+             21, rl.Color(20, 52, 43, 255) if enabled else FADED)
         selection = self.selection_action()
         if selection is not None:
             rl.draw_rectangle_rounded(rl.Rectangle(340, 16, 916, 91), 0.12, 8, rl.Color(22, 56, 46, 250))
             ok, reason = selection.can_apply(gs)
-            assert self.selected_card is not None
-            card = gs.all_cards[self.selected_card]
-            assert isinstance(card, (OperatorCard, SpellCard))
-            count = len(self.selected_targets)
-            title = f"{card.name.upper()}  /  {count} TARGET{'S' if count != 1 else ''}"
-            text(self.font, title, 365, 30, 20, GOLD)
-            if ok:
-                hint = "Ready. Target 1 receives the result." if isinstance(card, OperatorCard) else "Ready to cast."
-            elif not count and card.arity != 0:
-                hint = "Choose cards from one player's board or cash-in area."
+            if self.discard_selection:
+                count = len(self.discard_selected)
+                title = f"DISCARD AND DRAW  /  {count} OF 3 SELECTED"
+                hint = "Choose three hand cards. This costs one action." if not ok else "Ready to discard three and draw two."
+                text(self.font, title, 365, 30, 20, GOLD)
+                text(self.font, hint if ok else (reason or hint), 365, 59, 16, CREAM if ok else FADED)
             else:
-                hint = reason or "Choose targets."
-            text(self.font, hint, 365, 59, 16, CREAM if ok else FADED)
+                assert self.selected_card is not None
+                card = gs.all_cards[self.selected_card]
+                assert isinstance(card, (OperatorCard, SpellCard))
+                count = len(self.selected_targets)
+                title = f"{card.name.upper()}  /  {count} TARGET{'S' if count != 1 else ''}"
+                text(self.font, title, 365, 30, 20, GOLD)
+                if ok:
+                    hint = "Ready. Target 1 receives the result." if isinstance(card, OperatorCard) else "Ready to cast."
+                    if card.name == "inversion":
+                        hint = "Invert a unit, or explode adjacent nonunits."
+                elif not count and card.arity != 0:
+                    hint = "Choose cards from one player's board or cash-in area."
+                else:
+                    hint = reason or "Choose targets."
+                text(self.font, hint, 365, 59, 16, CREAM if ok else FADED)
             text(self.font, "Right-click cancels", 365, 83, 12, FADED)
             rl.draw_rectangle_rounded(rl.Rectangle(1090, 30, 150, 55), 0.15, 8, GOLD if ok else LINE)
-            label = "PLAY / ENTER"
+            label = "DISCARD / ENTER" if self.discard_selection else "PLAY / ENTER"
             size = rl.measure_text_ex(self.font, label, 16, 0.6)
             text(self.font, label, 1090 + (150 - size.x) / 2, 30 + (55 - size.y) / 2,
                  16, rl.Color(20, 52, 43, 255) if ok else FADED)
@@ -359,10 +451,22 @@ class NewRenderer:
             rl.draw_rectangle_rounded_lines_ex(ring_rect, 0.15, 8, 4, ring_border)
         assert self.ring_formula is not None
         self.ring_formula.draw(792, 432, 138, 44)
+        if self.isomorphisms:
+            x, y, width, height = self.ISOMORPHISM_BOUNDS
+            rl.draw_rectangle_rounded(rl.Rectangle(x, y, width, height), 0.4, 8, GOLD)
+            size = rl.measure_text_ex(self.font, "!", 27, 0.6)
+            text(self.font, "!", x+(width-size.x)/2, y+(height-size.y)/2, 27, rl.BLACK)
         assert self.category_formula is not None
         self.category_formula.draw(666, 435, 112, 40)
+        if self.morphism_formula:
+            rect = rl.Rectangle(1240, 414, 310, 86)
+            rl.draw_rectangle_rounded(rect, 0.1, 8, CREAM)
+            self.morphism_formula.draw(1250, 419, 290, 76)
 
         self._board(self.viewer, 600)
+        draw = self.table_action_at(self.pointer)
+        if isinstance(draw, DrawCardAction) and draw.can_apply(gs)[0]:
+            rl.draw_rectangle_rounded_lines_ex(rl.Rectangle(138, 508, 130, 190), 0.1, 8, 2, GOLD)
         for pid in (opponent, self.viewer):
             x, top, w, h = self.cash_bounds(pid)
             player = gs.players[pid]
@@ -389,6 +493,10 @@ class NewRenderer:
                 w, h = visual.WIDTH * pose.scale + 7, visual.HEIGHT * pose.scale + 7
                 rl.draw_rectangle_pro(rl.Rectangle(pose.x, pose.y, w, h),
                                       rl.Vector2(w / 2, h / 2), pose.angle, GOLD)
+            if cid in self.discard_selected:
+                w, h = visual.WIDTH * pose.scale + 7, visual.HEIGHT * pose.scale + 7
+                rl.draw_rectangle_pro(rl.Rectangle(pose.x, pose.y, w, h),
+                                      rl.Vector2(w / 2, h / 2), pose.angle, GOLD)
             self.card_effects.draw(visual, hovered=cid == self.card_manager.hovered,
                                    pointer=self.pointer, dt=self.frame_dt, holo=cid in self.pending_cards)
             if cid in self.selected_targets:
@@ -396,9 +504,33 @@ class NewRenderer:
                 x, y = pose.x - visual.WIDTH * pose.scale / 2, pose.y - visual.HEIGHT * pose.scale / 2
                 rl.draw_circle(int(x), int(y), 13, GOLD)
                 text(self.font, number, x - 5, y - 10, 18)
+        if self.explosion_time > 0:
+            progress = 1 - self.explosion_time / 0.65
+            color = rl.Color(240, 156, 80, int(255 * (1-progress)))
+            for x, y in self.explosion_positions:
+                rl.draw_circle_lines(int(x), int(y), 15 + progress * 85, color)
+                for i in range(12):
+                    angle = i * tau / 12
+                    radius = 15 + progress * 110
+                    rl.draw_circle(int(x + cos(angle)*radius), int(y + sin(angle)*radius),
+                                   2 + (1-progress)*5, color)
         rl.draw_line(70, 956, 1530, 956, LINE)
         text(self.font, self.message, 72, 972, 15, FADED)
-        text(self.font, "Right-click discard to inspect     L  Log     D  Draw     E  End turn     Esc  Pause     R  Reset", 805, 972, 15, FADED)
+        text(self.font, "F  Discard 3 / draw 2     Right-click discard to inspect     L  Log     D  Draw     E  End turn     Esc  Pause     R  Reset", 805, 972, 15, FADED)
+        if gs.winner is not None:
+            rl.draw_rectangle(0, 0, self.WIDTH, self.HEIGHT, rl.Color(9, 24, 21, 166))
+            panel = rl.Rectangle(460, 360, 680, 280)
+            rl.draw_rectangle_rounded(panel, 0.06, 12, CREAM)
+            rl.draw_rectangle_rounded_lines_ex(panel, 0.06, 12, 2, GOLD)
+            title = "Round won" if gs.winner == self.viewer else "Opponent won the round"
+            sold = gs.players[gs.winner].zeros_sold
+            for label, y, size, color in (
+                (title, 405, 42, rl.Color(20, 52, 43, 255)),
+                (f"{sold} zeros sold", 480, 23, rl.Color(69, 105, 88, 255)),
+                ("Press R to start a new round", 566, 20, rl.Color(69, 105, 88, 255)),
+            ):
+                width = rl.measure_text_ex(self.font, label, size, 0.6).x
+                text(self.font, label, (self.WIDTH-width)/2, y, size, color)
 
     def unload(self):
         self.card_effects.unload()
@@ -408,4 +540,6 @@ class NewRenderer:
             self.ring_formula.unload()
         if self.category_formula:
             self.category_formula.unload()
+        if self.morphism_formula:
+            self.morphism_formula.unload()
         rl.unload_texture(self.back)

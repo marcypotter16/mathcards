@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from mathematics.base import CommUnitRing
-from mathematics.ring import Frac, LocalizationElement, ZZn
+from mathematics.ring import Frac, LocalizationElement
 
 if TYPE_CHECKING:
     from rewrite.headless.state import GameState
@@ -34,10 +34,8 @@ class RingElementCard(Card):
     @property
     def is_zero(self) -> bool:
         value = self.current_value
-        if isinstance(self.ring, LocalizationElement) and isinstance(self.ring.ring, ZZn):
-            # a/s^k vanishes if some power of s annihilates a modulo n.
-            n = self.ring.ring.n
-            return (value.num * pow(self.ring.inverted_el, n.bit_length(), n)) % n == 0
+        if isinstance(self.ring, LocalizationElement):
+            return self.ring.equal(value, self.ring.zero)
         if isinstance(value, Frac):
             return value.num == value.ring.zero
         return value == self.ring.zero
@@ -50,6 +48,26 @@ class SpellCard(Card):
     # Validators are pure. Effects must check failure conditions before mutation.
     validator: EffectValidator | None = None
     ordered_targets: bool = True
+
+
+@dataclass
+class ChangeRingCard(Card):
+    """A spell resolved with a destination ring and generator images."""
+
+
+@dataclass
+class QuotientCard(Card):
+    """A spell resolved by constructing an ideal independently of table cards."""
+
+
+@dataclass
+class ProductCard(Card):
+    """Choose a second factor for the active ring."""
+
+
+@dataclass
+class TensorCard(ProductCard):
+    """Choose a second factor for tensoring over ZZ."""
 
 
 @dataclass

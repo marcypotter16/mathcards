@@ -16,7 +16,7 @@ class MathematicsRegressionTests(unittest.TestCase):
         assert mapping is not None
         for value in (12, 13, -1):
             converted = mapping(value)
-            self.assertEqual(converted, Polynomial({0: Frac(value % 6, 1, base)}, localized))
+            self.assertEqual(converted, Polynomial({0: localized.element(value % 6)}, localized))
         self.assertEqual(mapping.source, ZZ())
         self.assertEqual(mapping.target, polynomial_ring)
 
@@ -25,7 +25,7 @@ class MathematicsRegressionTests(unittest.TestCase):
         target = PolyRing(localized)
         mapping = Conversion.try_get(QQ(), target)
         assert mapping is not None
-        self.assertEqual(mapping(Frac(3, 8)), Polynomial({0: Frac[int](3, 8)}, localized))
+        self.assertEqual(mapping(Frac(3, 8)), Polynomial({0: localized.element(3, 8)}, localized))
         with self.assertRaises(ValueError):
             mapping(Frac(1, 3))
         self.assertIsNone(Conversion.try_get(QQ(), LocalizationElement(ZZn(6), 5)))

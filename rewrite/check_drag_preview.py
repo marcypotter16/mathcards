@@ -7,15 +7,18 @@ from time import monotonic
 import pyray as rl
 
 from mathematics.base import Category
-from mathematics.ring import ZZn
+from mathematics.products import ProductRing
+from mathematics.ring import LocalizationElement, ZZn
 from rewrite.card_manager import screen_to_canvas
 from rewrite.formula_renderer import TypstFormulaRenderer
-from rewrite.headless.actions import CardRingConverted, CashInZeroAction, EndTurnAction
+from rewrite.headless.actions import CardRingConverted, CashInZeroAction, EndTurnAction, PlayOpCardAction
 from rewrite.headless.card import RingElementCard
 from rewrite.headless.db import make_card
+from rewrite.isomorphism_panel import IsomorphismPanel
 from rewrite.new_renderer import NewRenderer
 from rewrite.preview import make_preview_state, save_frame
-from rewrite.rendering import FONT_SIZE, create_scene_target, render_scene
+from rewrite.quotient_builder import ProductBuilderState
+from rewrite.rendering import FONT_SIZE, SCENE_SCALE, create_scene_target, render_scene
 from rewrite.settings import CACHE_DIR, FONT_PATH
 
 
@@ -29,7 +32,7 @@ def main():
     target = create_scene_target(NewRenderer.WIDTH, NewRenderer.HEIGHT)
     tfr = TypstFormulaRenderer(cache_directory=CACHE_DIR)
     renderer = NewRenderer(tfr, font)
-    gs = make_preview_state()
+    gs = make_preview_state(ZZn(6))
     renderer.sync(gs)
 
     def frame(position=None, **buttons):
@@ -50,7 +53,7 @@ def main():
     def start_drag(cid):
         pose = renderer.card_pool[cid].pose
         # Map a real-sized, letterboxed window coordinate into the logical canvas.
-        screen = ((pose.x + 10) * 0.75, (pose.y - 20) * 0.75 + 25)
+        screen = (pose.x * 0.75, pose.y * 0.75 + 25)
         position = screen_to_canvas(screen, (1200, 800), (1600, 1000))
         frame(position, pressed=True, down=True)
         assert renderer.card_manager.dragged == cid
@@ -89,7 +92,7 @@ def main():
             assert card.ring_formula is None or not card.ring_formula.error
         cid = gs.hands["p1"][0]
         visual = renderer.card_pool[cid]
-        hover_point = (visual.home.x + 40, visual.home.y - 55)
+        hover_point = (visual.home.x - 35, visual.home.y - 55)
         for _ in range(40):
             frame(hover_point)
         effect = renderer.card_effects.states[cid]
@@ -139,7 +142,7 @@ def main():
         assert renderer.card_manager.dragged is None
         print("Verified legal drop, unchanged rejected state, snap-back, turn-change cancellation, and visual reuse.")
 
-        gs = make_preview_state()
+        gs = make_preview_state(ZZn(6))
         renderer.sync(gs)
         rest()
         op = next(cid for cid in gs.hands["p1"] if gs.all_cards[cid].name == "multiplication")
@@ -181,7 +184,7 @@ def main():
         assert gs.active_ring != before.active_ring
 
         # Targetless spells, target order, and switching/cancelling selections.
-        gs = make_preview_state()
+        gs = make_preview_state(ZZn(6))
         subtraction = gs.add_card(make_card("operators", "subtraction"))
         targetless = gs.add_card(make_card("spells", "category cring"))
         gs.hands["p1"].extend([subtraction, targetless])
@@ -191,7 +194,8 @@ def main():
         left, right = gs.boards["p1"][1].content, gs.boards["p1"][2].content
         click(right)
         click(left)
-        assert selected_action().targets == [right, left]
+        selection = selected_action()
+        assert isinstance(selection, PlayOpCardAction) and selection.targets == [right, left]
         play_selection()
         result_id = gs.boards["p1"][2].content
         assert result_id is not None
@@ -215,7 +219,7 @@ def main():
         assert renderer.selection_action() is None
         print("Verified operator and spell clicks, ordered targets, invalid selection, deselection, confirmation, and cancellation.")
 
-        gs = make_preview_state()
+        gs = make_preview_state(ZZn(6))
         renderer.sync(gs)
         rest()
         cid = gs.hands["p1"][1]
@@ -260,7 +264,7 @@ def main():
             assert renderer.card_pool[invalid_id].pose == renderer.card_pool[invalid_id].home
 
         # A board element can be converted in place too.
-        gs = make_preview_state()
+        gs = make_preview_state(ZZn(6))
         cid = gs.hands["p1"].pop(1)
         gs.boards["p1"][0].content = cid
         renderer.sync(gs)
@@ -287,7 +291,7 @@ def main():
         assert gs.players == before.players
         print("Verified ring-drop feedback, free hand/board conversion, rejected drops, and cancellation.")
 
-        gs = make_preview_state()
+        gs = make_preview_state(ZZn(6))
         gs.active_ring = ZZn(3)
         integer = gs.hands["p1"][1]
         inversion = gs.add_card(make_card("operators", "inversion"))
@@ -328,7 +332,7 @@ def main():
         assert all(not renderer.card_pool[cid].playable for cid in gs.hands["p1"])
         print("Verified hand shading for targets, category, conversion, and action budget.")
 
-        gs = make_preview_state()
+        gs = make_preview_state(ZZn(6))
         renderer.sync(gs)
         zero = gs.boards["p2"][4].content
         other = gs.boards["p2"][2].content
@@ -352,6 +356,70 @@ def main():
         EndTurnAction("p1").apply(gs)
         assert gs.players["p2"].coins == 0 and not gs.players["p2"].cash_in
         print("Verified foil card placement, pointer targeting and interrupted settlement.")
+
+        gs = make_preview_state(ZZn(6))
+        gs.active_ring = LocalizationElement(ZZn(12), 2)
+        renderer.sync(gs)
+        rest()
+        assert renderer.isomorphism_at((980, 455))
+        assert renderer.ring_formula is not None and not renderer.ring_formula.error
+        before = deepcopy(gs)
+        panel = IsomorphismPanel(renderer)
+        try:
+            assert panel.update((330, 750), pressed=True) is None and panel.closed
+            assert gs == before
+        finally:
+            panel.unload()
+
+        panel = IsomorphismPanel(renderer)
+        try:
+            deadline = monotonic() + 30
+            while any(formula.future is not None for formula in panel.formulas):
+                panel.update(None)
+                frame()
+                if monotonic() > deadline:
+                    raise TimeoutError("Isomorphism panel formulas did not finish")
+            assert all(formula.texture is not None and not formula.error for formula in panel.formulas)
+            rl.begin_texture_mode(target)
+            rl.begin_mode_2d(rl.Camera2D(rl.Vector2(0, 0), rl.Vector2(0, 0), 0, SCENE_SCALE))
+            panel.draw()
+            rl.end_mode_2d()
+            rl.end_texture_mode()
+            save_frame(target, Path("rewrite/artifacts/isomorphism_panel.png"))
+            action = panel.update((1200, 750), pressed=True)
+            assert action is not None and panel.closed
+            assert gs == before
+            action.apply(gs)
+        finally:
+            panel.unload()
+        renderer.sync(gs)
+        rest()
+        assert gs.active_ring == ZZn(3)
+        assert not renderer.isomorphism_at((980, 455))
+        assert renderer.morphism_formula is not None and not renderer.morphism_formula.error
+        print("Verified isomorphism indicator, panel formulas, cancel, and confirm.")
+
+        gs = make_preview_state(ZZn(6))
+        renderer.sync(gs)
+        rest()
+        spell = next(cid for cid in gs.hands["p1"] if gs.all_cards[cid].name == "R x S")
+        click(spell)
+        assert renderer.selected_card == spell
+        builder = ProductBuilderState(renderer, spell)
+        try:
+            builder.confirm()
+            assert builder.confirmed and builder.closed
+            builder.action().apply(gs)
+        finally:
+            builder.unload()
+        renderer.sync(gs)
+        rest()
+        assert gs.active_ring == ProductRing(ZZn(6), ZZn(3))
+        assert renderer.isomorphism_at((980, 455))
+        assert renderer.ring_formula is not None and not renderer.ring_formula.error
+        assert all(card.formula is None or card.formula.error is None for card in renderer.card_pool.values())
+        save_frame(target, Path("rewrite/artifacts/direct_product.png"))
+        print("Verified the product card, builder confirmation, tuple rendering, and recognition indicator.")
     finally:
         renderer.unload()
         tfr.shutdown()

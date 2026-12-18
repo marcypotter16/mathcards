@@ -7,7 +7,10 @@ import unittest
 from copy import deepcopy
 
 from mathematics.base import Category
-from mathematics.ring import ZZ, Frac, LocalizationElement, ZZn
+from mathematics.ring import QQ, ZZ, Frac, LocalizationElement, RingQuot, ZZn
+from mathematics.ring import PolyRing
+from mathematics.poly import Polynomial
+from mathematics.ring_maps import RingMap, suggested_map
 from rewrite.headless.actions import (
     CardRingConverted,
     CashInZeroAction,
@@ -17,6 +20,8 @@ from rewrite.headless.actions import (
     PlayCardToSlotAction,
     PlayOpCardAction,
     PlaySpellCardAction,
+    PlayChangeRingAction,
+    PlayQuotientAction,
 )
 from rewrite.headless.card import OperatorCard, RingElementCard, SpellCard
 from rewrite.headless.db import make_card
@@ -33,7 +38,7 @@ def new_state(ring=None):
         discard_piles={pid: [] for pid in pids},
         boards={pid: [Slot() for _ in range(GameState.BOARD_SIZE)] for pid in pids},
         turn="p1", active_ring=ring if ring is not None else ZZn(6),
-        active_cat=Category.CRing,
+        active_cat=Category.CRing, generate_elements=False,
     )
 
 
@@ -54,6 +59,106 @@ def give(gs, name, group="operators", pid="p1"):
 
 
 class HeadlessTests(unittest.TestCase):
+    def test_quotient_builder_generators_without_board_targets(self):
+        gs = new_state(ZZ())
+        spell = give(gs, "quotient by", "spells")
+        action = PlayQuotientAction("p1", spell, (6, 9))
+        self.assertTrue(action.can_apply(gs)[0])
+        self.assertTrue(gs.can_play_card(spell, "p1", generators=(6, 9)))
+        action.apply(gs)
+        ring = gs.active_ring
+        assert isinstance(ring, RingQuot)
+        self.assertEqual(ring.integer_model, ZZn(3))
+        self.assertEqual(ring.ideal.generators, {6, 9})
+        self.assertEqual(ring.add(2, 2), 1)
+        self.assertEqual(ring.multiply(2, 2), 1)
+        self.assertEqual(ring.mult_inv(2), 2)
+        self.assert_zones_consistent(gs)
+
+    def test_nested_quotient_and_invalid_ideal_are_atomic(self):
+        gs = new_state(ZZ())
+        first = give(gs, "quotient by", "spells")
+        PlayQuotientAction("p1", first, (12,)).apply(gs)
+        second = give(gs, "quotient by", "spells")
+        for values in ((), (0,), (1,)):
+            self.assert_rejected_unchanged(gs, PlayQuotientAction("p1", second, values))
+        PlayQuotientAction("p1", second, (8,)).apply(gs)
+        ring = gs.active_ring
+        assert isinstance(ring, RingQuot)
+        self.assertIsInstance(ring.ring, RingQuot)
+        self.assertEqual(ring.integer_model, ZZn(4))
+        self.assertEqual(ring.add(3, 3), 2)
+
+    def test_ring_change_allows_mixed_hands_and_converts_available_cards(self):
+        source = ZZ()
+        destination = PolyRing(source)
+        gs = new_state(source)
+        polynomial = element(gs, Polynomial({2: 1}, source), ring=destination)
+        rational = element(gs, Frac(1, 2), ring=QQ())
+        integer = element(gs, 12, slot=0)
+        opponent = element(gs, 7, pid="p2")
+        spell = give(gs, "change ring", "spells")
+        action = PlayChangeRingAction("p1", spell, suggested_map(source, destination))
+        self.assertTrue(action.can_apply(gs)[0])
+        untouched = deepcopy(gs.all_cards[rational])
+        action.apply(gs)
+        self.assertEqual(gs.all_cards[rational], untouched)
+        self.assertTrue(PlayCardToSlotAction("p1", polynomial, 1).can_apply(gs)[0])
+        for cid, value in ((integer, 12), (opponent, 7)):
+            card = gs.all_cards[cid]
+            assert isinstance(card, RingElementCard)
+            self.assertEqual(card.ring, destination)
+            self.assertEqual(card.current_value, Polynomial({0: value}, source))
+        self.assert_zones_consistent(gs)
+
+    def test_late_integer_card_follows_recorded_modular_map(self):
+        gs = new_state(ZZ())
+        first = suggested_map(gs.active_ring, ZZn(5))
+        PlayChangeRingAction("p1", give(gs, "change ring", "spells"), first).apply(gs)
+        cid = element(gs, 12, ring=ZZ())
+        target = PolyRing(ZZn(5))
+        second = suggested_map(gs.active_ring, target)
+        PlayChangeRingAction("p1", give(gs, "change ring", "spells"), second).apply(gs)
+        card = gs.all_cards[cid]
+        assert isinstance(card, RingElementCard)
+        self.assertEqual(card.ring, target)
+        self.assertEqual(card.current_value, Polynomial({0: 2}, ZZn(5)))
+        self.assert_zones_consistent(gs)
+
+    def test_change_ring_validation_and_cost(self):
+        gs = new_state()
+        spell = give(gs, "change ring", "spells")
+        for choice in (RingMap(gs.active_ring, ZZn(5), (1,)),
+                       RingMap(gs.active_ring, ZZn(3), (0,)),
+                       RingMap(ZZ(), ZZn(3), (1,))):
+            self.assert_rejected_unchanged(gs, PlayChangeRingAction("p1", spell, choice))
+        choice = suggested_map(gs.active_ring, ZZn(3))
+        action = PlayChangeRingAction("p1", spell, choice)
+        self.assertIn(action, gs.get_legal_moves("p1"))
+        self.assertTrue(gs.can_play_card(spell, "p1", morphism=choice))
+        action.apply(gs)
+        self.assertEqual(gs.active_ring, ZZn(3))
+        self.assertEqual(gs.ring_maps, [choice])
+        self.assertEqual(gs.players["p1"].n_actions_left, 2)
+        self.assertIn(spell, gs.discard_piles["p1"])
+        self.assert_rejected_unchanged(gs, action)
+        self.assert_zones_consistent(gs)
+
+    def test_selected_polynomial_map_and_composition(self):
+        source = PolyRing(ZZ())
+        gs = new_state(source)
+        value = Polynomial({2: 1, 0: 1}, ZZ())
+        cid = element(gs, value, slot=0)
+        for choice in (RingMap(source, ZZn(6), (1, 2)),
+                       RingMap(ZZn(6), ZZn(3), (1,))):
+            spell = give(gs, "change ring", "spells")
+            PlayChangeRingAction("p1", spell, choice).apply(gs)
+        result = gs.all_cards[cid]
+        assert isinstance(result, RingElementCard)
+        self.assertEqual(result.current_value, 2)
+        self.assertEqual(result.ring, ZZn(3))
+        self.assert_zones_consistent(gs)
+
     def test_cash_in_and_start_turn(self):
         gs = new_state()
         zeros = [element(gs, 0, slot=i) for i in range(3)]
@@ -137,7 +242,7 @@ class HeadlessTests(unittest.TestCase):
         card = gs.all_cards[integer]
         assert isinstance(card, RingElementCard)
         self.assertEqual(card.ring, gs.active_ring)
-        self.assertEqual(card.current_value, Frac(0, 1, base_ring))
+        self.assertEqual(card.current_value, gs.active_ring.zero)
         self.assertEqual(card.current_value.ring, base_ring)
         self.assertEqual(card.base_value, card.current_value)
         self.assertEqual(gs.hands, before.hands)
@@ -303,14 +408,95 @@ class HeadlessTests(unittest.TestCase):
         for targets in ([], [left, left], [left, in_hand], [left, right], [999]):
             self.assert_rejected_unchanged(gs, PlayOpCardAction("p1", op, targets))
 
-    def test_category_and_nonunit_rejection(self):
+    def test_category_and_nonunit_explosion(self):
         gs = new_state()
         target = element(gs, 2, slot=0)
         mul, inv = give(gs, "multiplication"), give(gs, "inversion")
         gs.active_cat = Category.AbGp
         self.assert_rejected_unchanged(gs, PlayOpCardAction("p1", mul, [target]))
         gs.active_cat = Category.CRing
-        self.assert_rejected_unchanged(gs, PlayOpCardAction("p1", inv, [target]))
+        PlayOpCardAction("p1", inv, [target]).apply(gs)
+        self.assertIsNone(gs.boards["p1"][0].content)
+        self.assertIn(target, gs.discard_piles["p1"])
+        self.assert_zones_consistent(gs)
+
+    def test_quotient_and_view_as_integers(self):
+        gs = new_state(ZZ())
+        six = element(gs, 6, slot=0)
+        twelve = element(gs, 12, pid="p2")
+        quotient = give(gs, "quotient by", "spells")
+        action = PlayQuotientAction("p1", quotient, (6,))
+        self.assertIn(action, gs.get_legal_moves("p1"))
+        action.apply(gs)
+        assert isinstance(gs.active_ring, RingQuot)
+        self.assertEqual(gs.active_ring.integer_model, ZZn(6))
+        card = gs.all_cards[twelve]
+        assert isinstance(card, RingElementCard)
+        self.assertEqual(card.current_value, 0)
+        view = give(gs, "view as integers", "spells")
+        PlaySpellCardAction("p1", view, []).apply(gs)
+        self.assertEqual(gs.active_ring, ZZ())
+        self.assertEqual(gs.ring_maps, [])
+        self.assertTrue(all(c.ring == ZZ() for cid in gs.in_play_cards()
+                            if isinstance(c := gs.all_cards[cid], RingElementCard)))
+        self.assert_zones_consistent(gs)
+
+    def test_integer_view_floors_and_allows_larger_quotient(self):
+        gs = new_state(ZZn(12))
+        positive = element(gs, Frac(3, 8), ring=QQ())
+        negative = element(gs, Frac(-3, 8), pid="p2", ring=QQ())
+        view = give(gs, "view as integers", "spells")
+        PlaySpellCardAction("p1", view, []).apply(gs)
+        for cid, expected in ((positive, 0), (negative, -1)):
+            card = gs.all_cards[cid]
+            assert isinstance(card, RingElementCard)
+            self.assertEqual((card.ring, card.current_value), (ZZ(), expected))
+        thirty = element(gs, 30, slot=0)
+        quotient = give(gs, "quotient by", "spells")
+        PlayQuotientAction("p1", quotient, (30,)).apply(gs)
+        assert isinstance(gs.active_ring, RingQuot)
+        self.assertEqual(gs.active_ring.integer_model, ZZn(30))
+        self.assert_zones_consistent(gs)
+
+    def test_inversion_of_unit_and_cash_in_explosion(self):
+        gs = new_state(ZZ())
+        minus_one = element(gs, -1, slot=0)
+        inv = give(gs, "inversion")
+        PlayOpCardAction("p1", inv, [minus_one]).apply(gs)
+        result_id = gs.boards["p1"][0].content
+        assert result_id is not None
+        result = gs.all_cards[result_id]
+        assert isinstance(result, RingElementCard)
+        self.assertEqual(result.current_value, -1)
+        zeros = [element(gs, 0, pid="p2", slot=i) for i in (0, 1)]
+        for cid in zeros:
+            location = gs.find_on_board(cid)
+            assert location is not None
+            gs.boards["p2"][location[1]].content = None
+            gs.players["p2"].cash_in.append(cid)
+        inv = give(gs, "inversion")
+        PlayOpCardAction("p1", inv, [zeros[0]]).apply(gs)
+        self.assertFalse(gs.players["p2"].cash_in)
+        self.assertEqual(set(gs.last_explosion), set(zeros))
+        self.assert_zones_consistent(gs)
+
+    def test_inversion_chain_stops_at_units_and_gaps(self):
+        for ring in (ZZ(), ZZn(6)):
+            gs = new_state(ring)
+            ids = [element(gs, v, pid="p2", slot=i) for i, v in enumerate((2, 0, 3, 1, 4))]
+            inv = give(gs, "inversion")
+            PlayOpCardAction("p1", inv, [ids[1]]).apply(gs)
+            self.assertEqual(set(gs.last_explosion), set(ids[:3]))
+            self.assertEqual([s.content for s in gs.boards["p2"]], [None, None, None, ids[3], ids[4], None])
+            self.assertEqual(gs.players["p1"].n_actions_left, 2)
+            self.assert_zones_consistent(gs)
+        gs = new_state()
+        left = element(gs, 2, slot=0)
+        distant = element(gs, 3, slot=2)
+        inv = give(gs, "inversion")
+        PlayOpCardAction("p1", inv, [left]).apply(gs)
+        self.assertEqual(gs.last_explosion, (left,))
+        self.assertEqual(gs.boards["p1"][2].content, distant)
 
     def test_operator_values(self):
         for name, values, expected in [

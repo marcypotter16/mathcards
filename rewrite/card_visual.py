@@ -1,6 +1,7 @@
 """Raylib presentation of headless cards, with no match or StateManager dependency."""
 
 import pyray as rl
+from mathematics.products import element_typst
 
 from rewrite.card_manager import CardPose
 from rewrite.formula_renderer import TypstFormulaRenderer
@@ -21,6 +22,7 @@ class Formula:
     def __init__(self, tfr: TypstFormulaRenderer, source: str):
         header = '#set page(width: auto, height: auto, margin: 2pt, fill: none)\n'
         header += '#set text(size: 28pt, fill: rgb("#282b28"))\n'
+        header += '#set math.frac(style: "horizontal")\n'
         self.future = tfr.queue_formula(f"$ {source} $", ppi=360, custom_header=header)
         self.texture = None
         self.error = None
@@ -36,7 +38,7 @@ class Formula:
                 self.error = result.stderr
                 print(f"[formula error] {self.error}", flush=True)
 
-    def draw(self, x, y, width, height):
+    def draw(self, x, y, width, height, *, align_left=False):
         if self.texture is None:
             return
         tex = self.texture
@@ -44,7 +46,7 @@ class Formula:
         w, h = tex.width * scale, tex.height * scale
         rl.draw_texture_pro(
             tex, rl.Rectangle(0, 0, tex.width, tex.height),
-            rl.Rectangle(x + (width - w) / 2, y + (height - h) / 2, w, h),
+            rl.Rectangle(x if align_left else x + (width - w) / 2, y + (height - h) / 2, w, h),
             rl.Vector2(0, 0), 0, rl.WHITE,
         )
 
@@ -57,7 +59,7 @@ class Formula:
 def appearance(card: Card):
     """A value snapshot also detects in-place edits to mutable headless data."""
     if isinstance(card, RingElementCard):
-        value = getattr(card.current_value, "typst_str", str(card.current_value))
+        value = element_typst(card.current_value)
         ring = card.ring.typst_str
         kind = type(card.current_value).__name__
         label, rgb = {
@@ -71,7 +73,10 @@ def appearance(card: Card):
             "inversion": "x^(-1)",
         }.get(card.name, f'text("{card.name}")')
         return card.name, expression, None, "OPERATOR", (112, 85, 160)
-    expression = {"localize": "R_x", "category cring": 'text("CRing")'}.get(card.name, 'star')
+    expression = {"localize": "R_x", "category cring": 'text("CRing")',
+                  "change ring": "R arrow.r S", "quotient by": "R slash (a)",
+                  "view as integers": "ZZ", "R x S": "R times S",
+                  "Tensor Product": "R times.circle_ZZ S"}.get(card.name, 'star')
     return card.name, expression, None, "SPELL", (193, 139, 47)
 
 

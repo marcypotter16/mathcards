@@ -43,7 +43,7 @@ def test_localization_element_validate():
         assert loc.validate_element(f) is False, f"expected invalid: {f!r}"
 
     zero = Polynomial.zero(ZZ())
-    assert loc.validate_element(Frac(zero, x + one, zx)) is True, "0/(x+1) is fine"
+    assert loc.validate_element(Frac(zero, x + one, zx)) is False, "denominators must be units"
     assert loc.validate_element(Frac(zero, x, zx)) is True,  "0/x is fine"
 
     assert loc.is_invertible(Frac(x, x, zx))     is True
