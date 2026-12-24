@@ -6,24 +6,31 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from mathematics.base import Category, CommUnitRing, Morphism
 from mathematics.canonical_maps import Conversion
-from mathematics.ring_maps import ProductConstruction, RingMap, ring_choices, suggested_map
 from mathematics.ring import ZZ, ZZn
-from mathematics.tensors import TensorConstruction
+from mathematics.ring_maps import (
+    ProductConstruction,
+    RingMap,
+    ring_choices,
+    suggested_map,
+)
 from mathematics.simplification import IsomorphismChoice
+from mathematics.tensors import TensorConstruction
 from rewrite.headless.card import (
     Card,
     CardId,
     ChangeRingCard,
+    InsightCard,
+    MathCard,
     OperatorCard,
-    QuotientCard,
     ProductCard,
-    TensorCard,
+    QuotientCard,
+    RecursionCard,
     RingElementCard,
-    SpellCard,
+    TensorCard,
 )
 
 if TYPE_CHECKING:
-    from rewrite.headless.actions import GameAction
+    from rewrite.headless.actions import Action, GameAction
 
 type PlayerId = str
 Hand = Deck = DiscardPile = list[CardId]
@@ -65,6 +72,27 @@ class GameState:
     ring_maps: list[RingMap | IsomorphismChoice | ProductConstruction | TensorConstruction] = field(default_factory=list)
     last_explosion: tuple[CardId, ...] = ()
     generate_elements: bool = True
+    turn_number: int = 1
+    action_history: dict[int, list[Action]] = field(default_factory=dict)
+
+    @property
+    def actions_this_turn(self) -> tuple[Action, ...]:
+        return tuple(self.action_history.get(self.turn_number, ()))
+
+    def has_played_operator_this_turn(self, player_id: PlayerId) -> bool:
+        from rewrite.headless.actions import PlayOpCardAction
+
+        return any(isinstance(action, PlayOpCardAction) and action.player_id == player_id
+                   for action in self.actions_this_turn)
+    
+    def has_played_element_this_turn(self, pid: PlayerId) -> bool:
+        from rewrite.headless.actions import PlayCardToSlotAction
+
+        return any(isinstance(action, PlayCardToSlotAction) and action.player_id == pid
+                   for action in self.actions_this_turn)
+    
+    def draw_non_element(self, pid: str):
+        self.hands[pid].append(self.decks[pid].pop())
 
     def conversion_map(self, source: CommUnitRing, target: CommUnitRing, *,
                        through: RingMap | ProductConstruction | TensorConstruction | None = None) -> Morphism | None:
@@ -111,6 +139,7 @@ class GameState:
         return active_cards
 
     def start_turn(self, pid: PlayerId) -> None:
+        self.turn_number += 1
         self.turn = pid
         player = self.players[pid]
         player.n_actions_left = self.ACTIONS_PER_TURN
@@ -151,6 +180,15 @@ class GameState:
             return location[0]
         return next((pid for pid in self.player_ids if cid in self.players[pid].cash_in), None)
 
+    def discarded_operators(self, owner: PlayerId) -> dict[str, list[CardId]]:
+        """Group one discard pile's operators by name, newest copy first."""
+        groups: dict[str, list[CardId]] = {}
+        for cid in reversed(self.discard_piles[owner]):
+            card = self.all_cards[cid]
+            if isinstance(card, OperatorCard):
+                groups.setdefault(card.name, []).append(cid)
+        return groups
+
     def get_legal_moves(self, pid: PlayerId) -> list[GameAction]:
         from rewrite.headless.actions import (
             CardRingConverted,
@@ -160,11 +198,13 @@ class GameState:
             EndTurnAction,
             PlayCardToSlotAction,
             PlayChangeRingAction,
+            PlayInsightCardAction,
+            PlayMathCardAction,
             PlayOpCardAction,
-            PlayQuotientAction,
             PlayProductAction,
+            PlayQuotientAction,
+            PlayRecursionAction,
             PlayTensorAction,
-            PlaySpellCardAction,
         )
 
         if self.winner is not None or pid not in self.players or self.turn != pid:
@@ -196,13 +236,21 @@ class GameState:
                         except (ValueError, TypeError, ArithmeticError, NotImplementedError):
                             continue
                         candidates.append(PlayChangeRingAction(pid, cid, choice))
+                elif isinstance(card, RecursionCard):
+                    for owner in self.player_ids:
+                        for name, copies in self.discarded_operators(owner).items():
+                            candidates.extend(PlayRecursionAction(pid, cid, owner, name, amount)
+                                              for amount in range(1, len(copies) + 1))
+                elif isinstance(card, InsightCard):
+                    candidates.extend(PlayInsightCardAction(pid, cid, selection)
+                                      for selection in combinations(card.selection_choices(self, pid, cid), card.count))
                 elif isinstance(card, RingElementCard):
                     candidates.extend(
                         PlayCardToSlotAction(pid, cid, index)
                         for index in range(len(self.boards[pid]))
                     )
-                elif isinstance(card, (OperatorCard, SpellCard)):
-                    action_cls = PlayOpCardAction if isinstance(card, OperatorCard) else PlaySpellCardAction
+                elif isinstance(card, (OperatorCard, MathCard)):
+                    action_cls = PlayOpCardAction if isinstance(card, OperatorCard) else PlayMathCardAction
                     if card.arity == 0:
                         candidates.append(action_cls(pid, cid, []))
                         continue
@@ -235,14 +283,24 @@ class GameState:
         from rewrite.headless.actions import (
             PlayCardToSlotAction,
             PlayChangeRingAction,
+            PlayInsightCardAction,
+            PlayMathCardAction,
             PlayOpCardAction,
-            PlayQuotientAction,
             PlayProductAction,
+            PlayQuotientAction,
+            PlayRecursionAction,
             PlayTensorAction,
-            PlaySpellCardAction,
         )
 
         data = self.all_cards.get(card)
+        if isinstance(data, RecursionCard):
+            owner, name, amount = (kwargs.get(key) for key in ("discard_owner", "operator_name", "amount"))
+            return (isinstance(owner, str) and isinstance(name, str) and type(amount) is int
+                    and PlayRecursionAction(player, card, owner, name, amount).can_apply(self)[0])
+        if isinstance(data, InsightCard):
+            selected = kwargs.get("selected")
+            return (isinstance(selected, (list, tuple))
+                    and PlayInsightCardAction(player, card, tuple(selected)).can_apply(self)[0])
         if isinstance(data, ProductCard):
             factor = kwargs.get("factor")
             construction = PlayTensorAction if isinstance(data, TensorCard) else PlayProductAction
@@ -262,11 +320,11 @@ class GameState:
             if type(index) is not int:
                 return False
             action = PlayCardToSlotAction(player, card, index)
-        elif isinstance(data, (OperatorCard, SpellCard)):
+        elif isinstance(data, (OperatorCard, MathCard)):
             targets = kwargs.get("targets")
             if not isinstance(targets, (list, tuple)):
                 return False
-            action_cls = PlayOpCardAction if isinstance(data, OperatorCard) else PlaySpellCardAction
+            action_cls = PlayOpCardAction if isinstance(data, OperatorCard) else PlayMathCardAction
             action = action_cls(player, card, list(targets))
         else:
             return False

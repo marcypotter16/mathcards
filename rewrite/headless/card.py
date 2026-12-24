@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from mathematics.base import CommUnitRing
@@ -23,6 +23,9 @@ class Card:
     """Card data only. Its ID is the key in GameState.all_cards."""
 
     name: str
+    formula: str = field(default="star", kw_only=True)
+    description: str = field(default="", kw_only=True)
+    comment: str = field(default="", kw_only=True)
 
 
 @dataclass
@@ -30,6 +33,7 @@ class RingElementCard(Card):
     ring: CommUnitRing
     current_value: Any
     base_value: Any
+    displayed_expression: str | None = field(default=None, kw_only=True)
 
     @property
     def is_zero(self) -> bool:
@@ -42,12 +46,29 @@ class RingElementCard(Card):
 
 
 @dataclass
-class SpellCard(Card):
+class MathCard(Card):
     arity: Arity
     effect: Effect
     # Validators are pure. Effects must check failure conditions before mutation.
     validator: EffectValidator | None = None
     ordered_targets: bool = True
+
+
+@dataclass
+class InsightCard(Card):
+    """Choose distinct cards from a group supplied by the insight."""
+
+    count: int
+    choices: Callable[[GameState, str], tuple[CardId, ...]]
+    effect: Callable[[GameState, str, tuple[CardId, ...]], None]
+
+    def selection_choices(self, gs: GameState, player_id: str, played: CardId) -> tuple[CardId, ...]:
+        return tuple(cid for cid in self.choices(gs, player_id) if cid != played)
+
+
+@dataclass
+class RecursionCard(Card):
+    """Choose one discard pile, an operator type, and a number of copies."""
 
 
 @dataclass

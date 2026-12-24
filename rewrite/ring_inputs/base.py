@@ -10,6 +10,7 @@ import pyray as rl
 
 from mathematics.base import CommUnitRing
 from rewrite.formula_renderer import TypstFormulaRenderer
+from rewrite.symbol_button import draw_symbol_button
 
 
 class BaseElementInput:
@@ -28,10 +29,6 @@ class BaseElementInput:
     COL_SHADOW      = rl.Color( 0,   0,   0,  90)
     COL_ACCENT      = rl.Color(224, 185, 112, 255)
     COL_SUBTITLE    = rl.Color(162, 187, 172, 255)
-    COL_BTN_CANCEL  = rl.Color(30, 70, 56, 255)
-    COL_BTN_CANCEL_H= rl.Color(48, 89, 69, 255)
-    COL_BTN_CONFIRM = rl.Color(92, 113, 70, 255)
-    COL_BTN_CONFIRM_H= rl.Color(112, 133, 87, 255)
     COL_FIELD_BG    = rl.Color(13, 41, 34, 255)
     COL_FIELD_BORDER= rl.Color(224, 185, 112, 220)
     COL_STEPPER_BG  = rl.Color(30, 70, 56, 255)
@@ -199,35 +196,10 @@ class BaseElementInput:
         ring_label = getattr(self.ring, "typst_str", str(self.ring))
         self.draw_text(f"Codomain: in {ring_label}", self.rect.x + 22, self.rect.y + 46, 16.0, self.COL_SUBTITLE)
 
-        # Close [x]
-        close_hover = rl.check_collision_point_rec(mouse_pos, self.btn_close)
-        self.draw_text(
-            "x", self.btn_close.x + 8, self.btn_close.y + 3, 20.0,
-            rl.Color(239, 68, 68, 255) if close_hover else rl.Color(130, 140, 160, 255),
-        )
-
-        # Input area (subclass)
         self._render_input_area(mouse_pos)
-
-        # Cancel button
-        cancel_hover = rl.check_collision_point_rec(mouse_pos, self.btn_cancel)
-        rl.draw_rectangle_rounded(self.btn_cancel, 0.25, 6,
-            self.COL_BTN_CANCEL_H if cancel_hover else self.COL_BTN_CANCEL)
-        rl.draw_rectangle_rounded_lines_ex(self.btn_cancel, 0.25, 6, 1.0, rl.Color(90, 105, 135, 255))
-        cw = self.measure_text_w("Cancel", 18.0)
-        self.draw_text("Cancel",
-            self.btn_cancel.x + (self.btn_cancel.width - cw) / 2.0,
-            self.btn_cancel.y + (self.btn_cancel.height - 18.0) / 2.0,
-            18.0, rl.Color(210, 220, 240, 255))
-
-        # Confirm button
-        confirm_hover = rl.check_collision_point_rec(mouse_pos, self.btn_confirm)
-        rl.draw_rectangle_rounded(self.btn_confirm, 0.25, 6,
-            self.COL_BTN_CONFIRM_H if confirm_hover else self.COL_BTN_CONFIRM)
-        rl.draw_rectangle_rounded_lines_ex(self.btn_confirm, 0.25, 6, 1.2, rl.Color(96, 165, 250, 255))
-        ok = "Confirm (Enter)"
-        ok_w = self.measure_text_w(ok, 18.0)
-        self.draw_text(ok,
-            self.btn_confirm.x + (self.btn_confirm.width - ok_w) / 2.0,
-            self.btn_confirm.y + (self.btn_confirm.height - 18.0) / 2.0,
-            18.0, rl.WHITE)
+        draw_symbol_button(self.font, self.btn_close, "cancel",
+                           hover=rl.check_collision_point_rec(mouse_pos, self.btn_close))
+        draw_symbol_button(self.font, self.btn_cancel, "cancel",
+                           hover=rl.check_collision_point_rec(mouse_pos, self.btn_cancel))
+        draw_symbol_button(self.font, self.btn_confirm, "confirm",
+                           hover=rl.check_collision_point_rec(mouse_pos, self.btn_confirm))

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from mathematics.base import Category, CommUnitRing
 from mathematics.ring import IntegerIdeal, QQ, RingQuot, ZZ, ZZn
-from mathematics.products import ProductQuotient, ProductRing
+from mathematics.products import ProductQuotient, ProductRing, element_typst
 from mathematics.ring_maps import ProductConstruction, RingMap, valid_element
 from mathematics.tensors import TensorConstruction, TensorRing
 from mathematics.simplification import IsomorphismChoice
@@ -19,7 +20,9 @@ from rewrite.headless.card import (
     TensorCard,
     OperatorCard,
     RingElementCard,
-    SpellCard,
+    MathCard,
+    InsightCard,
+    RecursionCard,
     Validation,
     accepts_target_count,
 )
@@ -88,7 +91,10 @@ class Action(ABC):
         ok, reason = self.can_apply(gs)
         if not ok:
             raise ValueError(reason)
+        turn_number = gs.turn_number
+        recorded_action = deepcopy(self)
         self._apply(gs)
+        gs.action_history.setdefault(turn_number, []).append(recorded_action)
 
     @abstractmethod
     def _apply(self, gs: GameState) -> None:
@@ -223,16 +229,16 @@ class PlayOpCardAction(Action):
 
 
 @dataclass(frozen=True)
-class PlaySpellCardAction(Action):
+class PlayMathCardAction(Action):
     card_id: CardId
     targets: list[CardId]
 
     def can_apply(self, gs: GameState) -> Validation:
-        ok, reason = _hand_card(gs, self.player_id, self.card_id, SpellCard)
+        ok, reason = _hand_card(gs, self.player_id, self.card_id, MathCard)
         if not ok:
             return ok, reason
         card = gs.all_cards[self.card_id]
-        assert isinstance(card, SpellCard)
+        assert isinstance(card, MathCard)
         ok, reason = _board_targets(gs, self.targets, card.arity)
         if not ok:
             return ok, reason
@@ -240,9 +246,68 @@ class PlaySpellCardAction(Action):
 
     def _apply(self, gs: GameState) -> None:
         card = gs.all_cards[self.card_id]
-        assert isinstance(card, SpellCard)
+        assert isinstance(card, MathCard)
         card.effect(gs, self.targets)
         gs.hands[self.player_id].remove(self.card_id)
+        gs.discard_piles[self.player_id].append(self.card_id)
+        gs.players[self.player_id].n_actions_left -= 1
+
+
+@dataclass(frozen=True)
+class PlayInsightCardAction(Action):
+    card_id: CardId
+    selected: tuple[CardId, ...]
+
+    def can_apply(self, gs: GameState) -> Validation:
+        ok, reason = _hand_card(gs, self.player_id, self.card_id, InsightCard)
+        if not ok:
+            return ok, reason
+        card = gs.all_cards[self.card_id]
+        assert isinstance(card, InsightCard)
+        if len(self.selected) != card.count or len(set(self.selected)) != card.count:
+            return False, f"choose {card.count} distinct cards"
+        choices = card.selection_choices(gs, self.player_id, self.card_id)
+        if any(cid not in choices for cid in self.selected):
+            return False, "selection is no longer available"
+        return True, None
+
+    def _apply(self, gs: GameState) -> None:
+        card = gs.all_cards[self.card_id]
+        assert isinstance(card, InsightCard)
+        card.effect(gs, self.player_id, self.selected)
+        gs.hands[self.player_id].remove(self.card_id)
+        gs.discard_piles[self.player_id].append(self.card_id)
+        gs.players[self.player_id].n_actions_left -= 1
+
+
+@dataclass(frozen=True)
+class PlayRecursionAction(Action):
+    card_id: CardId
+    discard_owner: PlayerId
+    operator_name: str
+    amount: int
+
+    def can_apply(self, gs: GameState) -> Validation:
+        ok, reason = _hand_card(gs, self.player_id, self.card_id, RecursionCard)
+        if not ok:
+            return ok, reason
+        if self.discard_owner not in gs.player_ids:
+            return False, "choose a discard pile"
+        copies = gs.discarded_operators(self.discard_owner).get(self.operator_name)
+        if not copies:
+            return False, "choose an operator in that discard pile"
+        if type(self.amount) is not int or not 1 <= self.amount <= len(copies):
+            return False, f"choose between 1 and {len(copies)} copies"
+        return True, None
+
+    def _apply(self, gs: GameState) -> None:
+        copies = gs.discarded_operators(self.discard_owner)[self.operator_name][:self.amount]
+        pile = gs.discard_piles[self.discard_owner]
+        recovered = set(copies)
+        pile[:] = [cid for cid in pile if cid not in recovered]
+        hand = gs.hands[self.player_id]
+        hand.remove(self.card_id)
+        hand.extend(copies)
         gs.discard_piles[self.player_id].append(self.card_id)
         gs.players[self.player_id].n_actions_left -= 1
 
@@ -369,7 +434,7 @@ class CardRingConverted(Action):
         assert isinstance(card, RingElementCard)
         gs.all_cards[self.card_id] = replace(
             card, ring=self.to_ring,
-            current_value=value, base_value=value,
+            current_value=value, base_value=value, displayed_expression=None,
         )
         gs.conversion_history.append((self.player_id, f"{card.current_value} in {card.ring} to {value} in {self.to_ring}"))
 
@@ -411,6 +476,7 @@ class ApplyIsomorphismAction(Action):
             converted[cid] = replace(
                 card, ring=self.choice.target,
                 current_value=morphism(card.current_value), base_value=morphism(card.base_value),
+                displayed_expression=None,
             )
         return converted
 
@@ -461,6 +527,7 @@ class PlayChangeRingAction(Action):
             assert isinstance(card, RingElementCard)
             gs.all_cards[cid] = replace(
                 card, ring=self.morphism.target, current_value=value, base_value=value,
+                displayed_expression=None,
             )
         gs.active_ring = self.morphism.target
         gs.ring_maps.append(self.morphism)
@@ -500,7 +567,14 @@ class PlayProductAction(Action):
         for cid, value in converted.items():
             card = gs.all_cards[cid]
             assert isinstance(card, RingElementCard)
-            gs.all_cards[cid] = replace(card, ring=choice.target, current_value=value, base_value=value)
+            expression = None
+            if isinstance(choice, TensorConstruction) and card.ring == choice.source:
+                term = card.displayed_expression or element_typst(card.current_value)
+                if card.displayed_expression is not None or str(card.current_value).startswith("-"):
+                    term = f"lr(({term}))"
+                expression = f"{term} times.circle 1"
+            gs.all_cards[cid] = replace(card, ring=choice.target, current_value=value, base_value=value,
+                                       displayed_expression=expression)
         gs.active_ring = choice.target
         gs.ring_maps.append(choice)
         gs.hands[self.player_id].remove(self.card_id)
@@ -559,7 +633,8 @@ class PlayQuotientAction(Action):
         for cid, value in converted.items():
             card = gs.all_cards[cid]
             assert isinstance(card, RingElementCard)
-            gs.all_cards[cid] = replace(card, ring=choice.target, current_value=value, base_value=value)
+            gs.all_cards[cid] = replace(card, ring=choice.target, current_value=value, base_value=value,
+                                       displayed_expression=None)
         gs.active_ring = choice.target
         gs.ring_maps.append(choice)
         gs.hands[self.player_id].remove(self.card_id)
@@ -568,8 +643,8 @@ class PlayQuotientAction(Action):
 
 
 type GameAction = (
-    PlayCardToSlotAction | PlayOpCardAction | PlaySpellCardAction | DrawCardAction
+    PlayCardToSlotAction | PlayOpCardAction | PlayMathCardAction | DrawCardAction
     | EndTurnAction | CardRingConverted | ChangeRingAction | CashInZeroAction | PlayChangeRingAction
     | DiscardAndDrawAction
-    | PlayQuotientAction | ApplyIsomorphismAction | PlayProductAction
+    | PlayQuotientAction | ApplyIsomorphismAction | PlayProductAction | PlayInsightCardAction | PlayRecursionAction
 )

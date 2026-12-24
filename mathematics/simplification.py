@@ -8,6 +8,17 @@ from typing import Any, cast
 from sympy import factorint
 
 from mathematics.base import CommUnitRing, Morphism
+from mathematics.products import CornerRing, ProductQuotient, ProductRing
+from mathematics.recognition_proofs import (
+    RecognitionProof,
+    iso,
+    product_localization_proof,
+    product_quotient_proof,
+    single_step,
+    tensor_model_proof,
+    zero_factor_step,
+    zero_ideal_step,
+)
 from mathematics.ring import (
     QQ,
     ZZ,
@@ -20,11 +31,6 @@ from mathematics.ring import (
     is_zero_ideal,
 )
 from mathematics.ring_maps import integer_image, scalar_map
-from mathematics.recognition_proofs import (
-    RecognitionProof, iso, product_localization_proof, product_quotient_proof, single_step,
-    tensor_model_proof, zero_factor_step, zero_ideal_step,
-)
-from mathematics.products import CornerRing, ProductQuotient, ProductRing
 from mathematics.tensors import TensorRing
 
 

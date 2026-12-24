@@ -1,6 +1,6 @@
-from typing import Tuple, Union
 
 import pyray as rl
+
 
 class Vector2:
     """A Pythonic wrapper around raylib's Vector2."""
@@ -9,7 +9,7 @@ class Vector2:
         self, 
         x: float | None = None, 
         y: float | None = None, 
-        vect: Union[rl.Vector2, 'Vector2', tuple[float, float], None] = None
+        vect: rl.Vector2 | Vector2 | tuple[float, float] | None = None
     ):
         # Evitiamo di passare argomenti a super() perché pyray/CFFI li gestisce in modo rigido
         super().__init__()
@@ -49,7 +49,7 @@ class Vector2:
         self.rr = rl.Vector2(self._x, self._y)
     
     @staticmethod
-    def from_raylib(vec: rl.Vector2) -> 'Vector2':
+    def from_raylib(vec: rl.Vector2) -> Vector2:
         """Creates a Python Vector2 from a raylib Vector2."""
         return Vector2(vec.x, vec.y)
     
@@ -60,18 +60,21 @@ class Vector2:
         return repr(self)
     
     # Overload operators for easy math
-    def __add__(self, other: 'Vector2') -> 'Vector2':
+    def __add__(self, other: Vector2) -> Vector2:
         x = self._x + other._x
         y = self._y + other._y
         return Vector2(x, y)
     
-    def __sub__(self, other: 'Vector2') -> 'Vector2':
+    def __sub__(self, other: Vector2) -> Vector2:
         return Vector2(self._x - other._x, self._y - other._y)
+
+    def __neg__(self):
+        return Vector2(0, 0) - self
     
-    def __mul__(self, scalar: float) -> 'Vector2':
+    def __mul__(self, scalar: float) -> Vector2:
         return Vector2(self._x * scalar, self._y * scalar)
     
-    def __truediv__(self, scalar: float) -> 'Vector2':
+    def __truediv__(self, scalar: float) -> Vector2:
         if scalar == 0:
             raise ZeroDivisionError("Cannot divide by zero.")
         return Vector2(self._x / scalar, self._y / scalar)
@@ -90,7 +93,7 @@ class Vector2:
     def length_sqr(self) -> float:
         return self.mag_sqr()
     
-    def normalize(self) -> 'Vector2':
+    def normalize(self) -> Vector2:
         length = self.mag()
         if length == 0:
             return Vector2(0, 0)
@@ -102,7 +105,7 @@ class Vector2:
         self._y /= length
 
     # Moltiplicazione a SINISTRA: scalare * vettore (Es. 0.5 * v)
-    def __rmul__(self, scalar: float) -> 'Vector2':
+    def __rmul__(self, scalar: float) -> Vector2:
         return self.__mul__(scalar)
 
     def dot(self, other) -> float:

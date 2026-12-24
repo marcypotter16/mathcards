@@ -4,7 +4,7 @@ from random import shuffle
 
 from mathematics.base import Category
 from mathematics.ring import ZZ
-from rewrite.headless.db import ALL_BASE_CARDS, make_card
+from rewrite.headless.card_catalog import ALL_BASE_CARDS, make_card
 from rewrite.headless.state import GameState, Player, Slot
 
 CATALOG = tuple((group, name) for group, cards in ALL_BASE_CARDS.items() for name in cards)

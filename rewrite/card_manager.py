@@ -13,7 +13,7 @@ class CardPose:
     scale: float = 1.0
     angle: float = 0.0
 
-    def contains(self, point, width=150, height=225):
+    def contains(self, point, width: float = 150, height: float = 225):
         if point is None:
             return False
         dx, dy = point[0] - self.x, point[1] - self.y

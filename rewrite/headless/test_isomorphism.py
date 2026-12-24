@@ -1,4 +1,4 @@
-﻿import unittest
+import unittest
 from copy import deepcopy
 from dataclasses import replace
 from typing import Any
@@ -9,7 +9,7 @@ from mathematics.ring_maps import suggested_map
 from mathematics.simplification import RingIsomorphismRegistry as Registry
 from rewrite.headless.actions import (
     ApplyIsomorphismAction, CardRingConverted, CashInZeroAction, PlayOpCardAction,
-    PlayQuotientAction, PlaySpellCardAction,
+    PlayQuotientAction, PlayMathCardAction,
 )
 from rewrite.headless.card import RingElementCard
 from rewrite.headless.db import is_nonunit
@@ -126,7 +126,7 @@ class IsomorphismTests(unittest.TestCase):
         localize = give(gs, "localize", "spells")
         before = deepcopy(gs)
         with self.assertRaisesRegex(ValueError, "zero ring"):
-            PlaySpellCardAction("p1", localize, [card]).apply(gs)
+            PlayMathCardAction("p1", localize, [card]).apply(gs)
         self.assertEqual(gs, before)
         self.assertEqual(Registry.recognize(LocalizationElement(ZZn(4), 2)), ())
 
@@ -200,7 +200,7 @@ class IsomorphismTests(unittest.TestCase):
         PlayQuotientAction("p1", quotient_card, (12,)).apply(gs)
         quotient_ring = gs.active_ring
         self.assertIsInstance(quotient_ring, RingQuot)
-        PlaySpellCardAction("p1", spell, [two]).apply(gs)
+        PlayMathCardAction("p1", spell, [two]).apply(gs)
         constructed = gs.active_ring
         self.assertIsInstance(constructed, LocalizationElement)
         CardRingConverted("p1", three, constructed).apply(gs)

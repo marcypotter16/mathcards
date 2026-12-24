@@ -8,11 +8,11 @@ from mathematics.ring import QQ, ZZ, ZZn
 from rewrite.card_visual import Formula, PAPER, text
 from rewrite.headless.actions import PlayProductAction, PlayQuotientAction, PlayTensorAction
 from rewrite.morphism import GREEN, GOLD, MUTED, LINE
+from rewrite.symbol_button import draw_symbol_button
 
 
 class QuotientBuilderState:
     title = "Build a quotient"
-    confirm_label = "Form quotient"
     default_input = ""
     input_characters = "0123456789-,; "
     inline_denominator = True
@@ -153,11 +153,11 @@ class QuotientBuilderState:
         if self.formula:
             self.formula.draw(420, 490, 760, 170)
         text(font, self.message, 230, 710, 19, GREEN if self.is_valid else MUTED)
-        for button, label in ((self.cancel_button, "Cancel"), (self.confirm_button, self.confirm_label)):
-            rl.draw_rectangle_rounded(button, 0.14, 8,
-                                      GOLD if button is self.confirm_button and self.is_valid else LINE)
-            size = rl.measure_text_ex(font, label, 22, 0.6)
-            text(font, label, button.x+(button.width-size.x)/2, button.y+(button.height-size.y)/2, 22, GREEN)
+        point = rl.get_mouse_position()
+        draw_symbol_button(font, self.cancel_button, "cancel",
+                           hover=rl.check_collision_point_rec(point, self.cancel_button))
+        draw_symbol_button(font, self.confirm_button, "confirm",
+                           hover=rl.check_collision_point_rec(point, self.confirm_button), enabled=self.is_valid)
 
     def unload(self):
         if self.numerator:
@@ -169,7 +169,6 @@ class QuotientBuilderState:
 
 class ProductBuilderState(QuotientBuilderState):
     title = "Build a direct product"
-    confirm_label = "Form product"
     default_input = "3"
     input_characters = "0123456789ZzQq "
     inline_denominator = False
@@ -194,7 +193,6 @@ class ProductBuilderState(QuotientBuilderState):
 
 class TensorBuilderState(ProductBuilderState):
     title = "Tensor product over ZZ"
-    confirm_label = "Form tensor product"
     construction_action = PlayTensorAction
 
     def description(self):

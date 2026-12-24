@@ -7,6 +7,7 @@ from mathematics.ring_maps import RingMap, generators, ring_choices
 from rewrite.card_visual import Formula, INK, PAPER, text
 from rewrite.formula_renderer import TypstFormulaRenderer
 from rewrite.ring_el_widget import RingElementConstructor
+from rewrite.symbol_button import draw_symbol_button
 
 GREEN = rl.Color(20, 52, 43, 255)
 GOLD = rl.Color(224, 185, 112, 255)
@@ -152,15 +153,13 @@ class MorphismConstructorState:
                     self._open_element_constructor(index, rect)
                     break
 
-    def _button(self, rect, label, *, primary=False, enabled=True):
+    def _button(self, rect, label):
         hovered = rl.check_collision_point_rec(rl.get_mouse_position(), rect)
-        color = GOLD if primary and enabled else LINE
-        if hovered and enabled:
-            color = rl.Color(231, 207, 159, 255)
+        color = rl.Color(231, 207, 159, 255) if hovered else LINE
         rl.draw_rectangle_rounded(rect, 0.14, 8, color)
         size = rl.measure_text_ex(self.font, label, 22, 0.6)
         text(self.font, label, rect.x + (rect.width-size.x)/2, rect.y+(rect.height-size.y)/2,
-             22, INK if enabled else MUTED)
+             22, INK)
 
     def render(self, logical_texture=None):
         rl.draw_rectangle(0, 0, 1600, 1000, rl.Color(9, 24, 21, 166))
@@ -170,7 +169,6 @@ class MorphismConstructorState:
         rl.draw_rectangle_rounded_lines_ex(panel, 0.035, 12, 2, GOLD)
         text(self.font, "Change ring" if self.choose_ring else "Morphism", 220, 175, 36, GREEN)
         text(self.font, "Choose the images of the generators.", 220, 224, 19, MUTED)
-        self._button(self.btn_exit, "Cancel")
         self.formulas[0].draw(380, 278, 650, 72)
         if self.choose_ring:
             text(self.font, "Destination", 1155, 245, 17, MUTED)
@@ -190,8 +188,10 @@ class MorphismConstructorState:
             self.formulas[2 + i*2].draw(rect.x+12, rect.y+8, rect.width-24, 66)
         text(self.font, self.validation_message, 220, 720, 19, GREEN if self.is_valid else MUTED)
         self._button(self.btn_reset, "Clear")
-        self._button(self.btn_confirm, "Cast spell" if self.choose_ring else "Confirm morphism",
-                     primary=True, enabled=self.is_valid)
+        point = rl.get_mouse_position()
+        draw_symbol_button(self.font, self.btn_exit, "cancel", hover=rl.check_collision_point_rec(point, self.btn_exit))
+        draw_symbol_button(self.font, self.btn_confirm, "confirm",
+                           hover=rl.check_collision_point_rec(point, self.btn_confirm), enabled=self.is_valid)
         if self.rec is not None:
             self.rec.render(logical_texture)
 

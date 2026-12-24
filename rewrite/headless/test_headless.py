@@ -19,11 +19,11 @@ from rewrite.headless.actions import (
     EndTurnAction,
     PlayCardToSlotAction,
     PlayOpCardAction,
-    PlaySpellCardAction,
+    PlayMathCardAction,
     PlayChangeRingAction,
     PlayQuotientAction,
 )
-from rewrite.headless.card import OperatorCard, RingElementCard, SpellCard
+from rewrite.headless.card import OperatorCard, RingElementCard, MathCard
 from rewrite.headless.db import make_card
 from rewrite.headless.state import GameState, Player, Slot
 
@@ -59,6 +59,35 @@ def give(gs, name, group="operators", pid="p1"):
 
 
 class HeadlessTests(unittest.TestCase):
+    def test_operator_history_follows_turns_and_records_only_applied_actions(self):
+        gs = new_state(ZZ())
+        first_turn = gs.turn_number
+        operator = give(gs, "addition")
+        targets = [element(gs, 2, slot=0), element(gs, 3, slot=1)]
+        play = PlayOpCardAction("p1", operator, targets)
+        self.assertTrue(play.can_apply(gs)[0])
+        self.assertFalse(gs.has_played_operator_this_turn("p1"))
+        with self.assertRaises(ValueError):
+            DrawCardAction("p1").apply(gs)
+        self.assertEqual(gs.actions_this_turn, ())
+
+        play.apply(gs)
+        self.assertTrue(gs.has_played_operator_this_turn("p1"))
+        self.assertFalse(gs.has_played_operator_this_turn("p2"))
+        self.assertEqual(gs.actions_this_turn, (play,))
+        targets.clear()
+        recorded = gs.actions_this_turn[0]
+        assert isinstance(recorded, PlayOpCardAction)
+        self.assertEqual(len(recorded.targets), 2)
+
+        end_turn = EndTurnAction("p1")
+        end_turn.apply(gs)
+        self.assertEqual(gs.turn_number, first_turn + 1)
+        self.assertEqual(gs.action_history[first_turn], [recorded, end_turn])
+        self.assertEqual(gs.actions_this_turn, ())
+        EndTurnAction("p2").apply(gs)
+        self.assertFalse(gs.has_played_operator_this_turn("p1"))
+
     def test_quotient_builder_generators_without_board_targets(self):
         gs = new_state(ZZ())
         spell = give(gs, "quotient by", "spells")
@@ -223,7 +252,7 @@ class HeadlessTests(unittest.TestCase):
             gs = new_state(ring)
             zero = element(gs, value, slot=0)
             spell = give(gs, "localize", "spells")
-            action = PlaySpellCardAction("p1", spell, [zero])
+            action = PlayMathCardAction("p1", spell, [zero])
             self.assertNotIn(action, gs.get_legal_moves("p1"))
             self.assert_rejected_unchanged(gs, action)
 
@@ -233,7 +262,7 @@ class HeadlessTests(unittest.TestCase):
         target = element(gs, 5, slot=0)
         integer = element(gs, 12, ring=ZZ())
         spell = give(gs, "localize", "spells")
-        PlaySpellCardAction("p1", spell, [target]).apply(gs)
+        PlayMathCardAction("p1", spell, [target]).apply(gs)
         before = deepcopy(gs)
         action = CardRingConverted("p1", integer, gs.active_ring)
         self.assertTrue(action.can_apply(gs)[0])
@@ -257,7 +286,7 @@ class HeadlessTests(unittest.TestCase):
                 right = element(gs, 3, slot=1)
                 spell = give(gs, "localize", "spells")
                 operator = give(gs, name)
-                PlaySpellCardAction("p1", spell, [right]).apply(gs)
+                PlayMathCardAction("p1", spell, [right]).apply(gs)
                 for cid in (left, right):
                     CardRingConverted("p1", cid, gs.active_ring).apply(gs)
                 action = PlayOpCardAction("p1", operator, [left, right])
@@ -434,7 +463,7 @@ class HeadlessTests(unittest.TestCase):
         assert isinstance(card, RingElementCard)
         self.assertEqual(card.current_value, 0)
         view = give(gs, "view as integers", "spells")
-        PlaySpellCardAction("p1", view, []).apply(gs)
+        PlayMathCardAction("p1", view, []).apply(gs)
         self.assertEqual(gs.active_ring, ZZ())
         self.assertEqual(gs.ring_maps, [])
         self.assertTrue(all(c.ring == ZZ() for cid in gs.in_play_cards()
@@ -446,7 +475,7 @@ class HeadlessTests(unittest.TestCase):
         positive = element(gs, Frac(3, 8), ring=QQ())
         negative = element(gs, Frac(-3, 8), pid="p2", ring=QQ())
         view = give(gs, "view as integers", "spells")
-        PlaySpellCardAction("p1", view, []).apply(gs)
+        PlayMathCardAction("p1", view, []).apply(gs)
         for cid, expected in ((positive, 0), (negative, -1)):
             card = gs.all_cards[cid]
             assert isinstance(card, RingElementCard)
@@ -517,10 +546,10 @@ class HeadlessTests(unittest.TestCase):
         target = element(gs, 2, slot=0)
         spell = give(gs, "localize", "spells")
         gs.active_cat = Category.AbGp
-        self.assert_rejected_unchanged(gs, PlaySpellCardAction("p1", spell, [target]))
+        self.assert_rejected_unchanged(gs, PlayMathCardAction("p1", spell, [target]))
         category = give(gs, "category cring", "spells")
-        PlaySpellCardAction("p1", category, []).apply(gs)
-        PlaySpellCardAction("p1", spell, [target]).apply(gs)
+        PlayMathCardAction("p1", category, []).apply(gs)
+        PlayMathCardAction("p1", spell, [target]).apply(gs)
         self.assertIsInstance(gs.active_ring, LocalizationElement)
         self.assertEqual(gs.boards["p1"][0].content, target)
         self.assertEqual(gs.players["p1"].n_actions_left, 1)
@@ -530,10 +559,10 @@ class HeadlessTests(unittest.TestCase):
         gs = new_state()
         def must_not_run(state, targets):
             self.fail("rejected spell effect ran")
-        spell = SpellCard("blocked", 0, must_not_run, lambda s, t: (False, "blocked"))
+        spell = MathCard("blocked", 0, must_not_run, lambda s, t: (False, "blocked"))
         cid = gs.add_card(spell)
         gs.hands["p1"].append(cid)
-        self.assert_rejected_unchanged(gs, PlaySpellCardAction("p1", cid, []))
+        self.assert_rejected_unchanged(gs, PlayMathCardAction("p1", cid, []))
 
     def test_conversion_and_ring_change(self):
         gs = new_state(ZZ())

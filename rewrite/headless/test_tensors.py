@@ -81,8 +81,13 @@ class TensorTests(unittest.TestCase):
         spell = give(gs, "tensor product", "spells")
         self.assertFalse(PlayTensorAction("p1", spell, ZZn(5)).can_apply(gs)[0])
         PlayTensorAction("p1", spell, ZZn(18)).apply(gs)
+        tensor_card = gs.all_cards[card]
+        assert isinstance(tensor_card, RingElementCard)
+        self.assertEqual(tensor_card.current_value, 5)
+        self.assertEqual(tensor_card.displayed_expression, "11 times.circle 1")
         opt = self.option(gs.active_ring, "tensor-model")
         ApplyIsomorphismAction("p1", opt.choice).apply(gs)
         result = gs.all_cards[card]
         assert isinstance(result, RingElementCard)
         self.assertEqual((result.ring, result.current_value), (ZZn(6), 5))
+        self.assertIsNone(result.displayed_expression)

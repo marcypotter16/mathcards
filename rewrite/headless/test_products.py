@@ -1,11 +1,11 @@
-﻿import unittest
+import unittest
 from copy import deepcopy
 
 from mathematics.base import PrincipalIdeal
 from mathematics.products import ProductQuotient, ProductRing, ZeroRing
 from mathematics.ring import IntegerIdeal, LocalizationElement, RingQuot, ZZ, ZZn
 from mathematics.simplification import RingIsomorphismRegistry
-from rewrite.headless.actions import ApplyIsomorphismAction, PlayProductAction, PlayQuotientAction, PlaySpellCardAction
+from rewrite.headless.actions import ApplyIsomorphismAction, PlayProductAction, PlayQuotientAction, PlayMathCardAction
 from rewrite.headless.card import RingElementCard
 from rewrite.headless.test_headless import element, give, new_state
 
@@ -135,7 +135,7 @@ class ProductTests(unittest.TestCase):
         gs = new_state(source)
         spell = give(gs, "localize", "spells")
         card = element(gs, (2, 3), slot=0)
-        PlaySpellCardAction("p1", spell, [card]).apply(gs)
+        PlayMathCardAction("p1", spell, [card]).apply(gs)
         self.assertEqual(gs.active_ring, localized)
 
     def test_product_spell_uses_available_map_or_left_inclusion(self):

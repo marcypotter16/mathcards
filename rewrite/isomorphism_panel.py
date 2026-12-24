@@ -2,10 +2,11 @@
 
 import pyray as rl
 
-from rewrite.card_visual import Formula, PAPER, text
+from mathematics.tensors import TensorRing
+from rewrite.card_visual import PAPER, Formula, text
 from rewrite.headless.actions import ApplyIsomorphismAction
 from rewrite.morphism import GOLD, GREEN, LINE, MUTED
-from mathematics.tensors import TensorRing
+from rewrite.symbol_button import draw_symbol_button, hovered
 
 
 class IsomorphismPanel:
@@ -16,6 +17,7 @@ class IsomorphismPanel:
         self.options = renderer.isomorphisms
         self.index = 0
         self.closed = False
+        self.pointer = None
         self.formulas = []
         self.cancel = rl.Rectangle(250, 722, 160, 55)
         self.confirm = rl.Rectangle(1070, 722, 270, 55)
@@ -38,7 +40,10 @@ class IsomorphismPanel:
                          for value in (source.typst_str, target.typst_str, option.proof.element_map,
                                        *(step.statement for step in self.steps))]
 
-    def update(self, position, *, pressed=False, enter=False):
+    def update(
+        self, position: tuple[float, float] | None, *, pressed: bool = False, enter: bool = False,
+    ) -> ApplyIsomorphismAction | None:
+        self.pointer = position
         for formula in self.formulas:
             formula.update()
 
@@ -104,8 +109,9 @@ class IsomorphismPanel:
             button(self.previous_page, "<", self.page > 0)
             button(self.next_page, ">", self.page + 1 < self.pages)
             text(font, f"{self.page+1} / {self.pages}", 1175, 381, 21, GREEN)
-        button(self.cancel, "Cancel")
-        button(self.confirm, "Apply isomorphism", self.allowed)
+        draw_symbol_button(font, self.cancel, "cancel", hover=hovered(self.cancel, self.pointer))
+        draw_symbol_button(font, self.confirm, "confirm", hover=hovered(self.confirm, self.pointer),
+                           enabled=self.allowed)
 
     def unload(self):
         for formula in self.formulas:
