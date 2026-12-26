@@ -5,12 +5,12 @@ import sys
 import traceback
 from datetime import datetime
 
-from rewrite.settings import CACHE_DIR, IS_COMPILED
+from mathcards.settings import CACHE_DIR, IS_COMPILED
 
 
 def run():
     def launch():
-        from rewrite.preview import main
+        from mathcards.preview import main
 
         main()
 

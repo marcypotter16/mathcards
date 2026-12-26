@@ -47,7 +47,7 @@ try {
         Invoke-Step $python @('-m', 'nuitka', '--mode=standalone', "--output-dir=$output", '--msvc=latest',
                               '--jobs=6', '--lto=no', '--windows-console-mode=attach', '--assume-yes-for-downloads',
                               '--noinclude-custom-mode=sympy:bytecode', '--noinclude-custom-mode=mpmath:bytecode',
-                              '--include-data-dir=assets=assets', '--include-data-dir=rewrite/shaders=rewrite/shaders',
+                              '--include-data-dir=assets=assets', '--include-data-dir=mathcards/shaders=mathcards/shaders',
                               "--report=$(Join-Path $output 'nuitka-report.xml')", 'main.py')
     }
 
@@ -55,7 +55,7 @@ try {
         throw "Nuitka did not produce an executable in $dist."
     }
     $seed = Join-Path $dist 'assets/formula-cache'
-    Invoke-Step $python @('-B', '-m', 'rewrite.prebuild_formulas', '--typst', $typst, '--output', $seed)
+    Invoke-Step $python @('-B', '-m', 'mathcards.prebuild_formulas', '--typst', $typst, '--output', $seed)
 
     $distTypst = Join-Path $dist 'typst'
     $distLicenses = Join-Path $dist 'licenses'

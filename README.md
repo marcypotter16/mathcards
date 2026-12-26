@@ -2,7 +2,7 @@
 
 Python 3.14 card-game prototype using the Raylib 6 bindings.
 
-The active implementation lives in `rewrite/`. `mathematics/` contains the shared
+The active implementation lives in `mathcards/`. `mathematics/` contains the shared
 algebra library, and `assets/` contains reusable artwork and the local font.
 
 ## Setup
@@ -62,15 +62,15 @@ tensoring ZZ/12 with ZZ/18 gives ZZ/6. Tensoring with QQ kills torsion and
 leaves one QQ factor per rational rank for the supported products.
 The spell rejects an entirely zero tensor product.
 
-See [the implementation guide](rewrite/README.md) for the code structure and
+See [the implementation guide](mathcards/README.md) for the code structure and
 current limitations.
 
 ## Checks
 
 ```powershell
-uv run python -m unittest rewrite.test_card_manager rewrite.headless.test_headless rewrite.headless.test_isomorphism rewrite.headless.test_products
+uv run python -m unittest mathcards.test_card_manager mathcards.headless.test_headless mathcards.headless.test_isomorphism mathcards.headless.test_products
 uv run python -m mathematics.test
-uv run python -m rewrite.check_drag_preview
+uv run python -m mathcards.check_drag_preview
 ```
 
 ## Recovery
