@@ -2,10 +2,10 @@
 
 from dataclasses import dataclass
 from math import sin
-from pathlib import Path
 
 import pyray as rl
 
+from rewrite.settings import SHADER_DIR
 
 @dataclass
 class HoverEffect:
@@ -17,8 +17,7 @@ class HoverEffect:
 
 class CardShader:
     def __init__(self, fragment):
-        source = Path(__file__).with_name("shaders")
-        self.shader = rl.load_shader(str(source / "glow.vs"), str(source / fragment))
+        self.shader = rl.load_shader(str(SHADER_DIR / "glow.vs"), str(SHADER_DIR / fragment))
         names = ("glowColor", "glowWidth", "textureSize", "y_rot", "x_rot",
                  "fov", "inset", "cardCenter", "cardSize")
         self.locations = {name: rl.get_shader_location(self.shader, name) for name in names}

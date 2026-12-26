@@ -97,3 +97,31 @@ If everything works, zip the complete distribution folder for the first portable
 ## Scope
 
 No new caching architecture, background rendering workers, Rust bindings, installer or CI pipeline is required for this first build. The commands assume a Python entry point named `main.py` and the example resource layout; adapt them to the actual project. These instructions are a starting point, not a build tested against the Mathcards repository.
+
+## Windows x64 build for this repository
+
+Run from the repository root with uv, Visual Studio's x64 C++ tools, and a
+Windows SDK installed:
+
+```powershell
+powershell -NoProfile -File .\build-windows.ps1
+```
+
+The script uses `build/.venv`, Nuitka 4.4.4, and the SHA-256-verified Typst 0.14.2
+release. It prepares the existing Typst cache format under
+`build/main.dist/assets/formula-cache`, bundles artwork, fonts and shaders, and
+copies Typst and the redistribution notices into `build/main.dist`. The current
+Typst sources are generated in Python. They have no external template or package
+dependencies. Nuitka bundles SymPy and mpmath as bytecode to keep the native
+compilation smaller.
+
+Run `main.exe` from the finished directory. The compiled game stores generated
+formulas and player preferences in `%LOCALAPPDATA%\Mathcards`. Set
+`MATHCARDS_DATA_DIR` to an absolute path for an isolated test run. The same
+executable supports `--capture <path> --exercise` for the preview smoke test.
+
+After verifying the build, archive the entire directory:
+
+```powershell
+Compress-Archive -LiteralPath build/main.dist -DestinationPath build/Mathcards-win-x64.zip
+```

@@ -34,6 +34,7 @@ def save_deck(deck):
 
 
 class MainMenuState:
+    TITLE_SOURCE = "MM forall T scr(H) tilde CC forall RR^d (Sigma)"
     # Each entry is (action, Typst math expression, optional tooltip).
     # Write formulas without dollar delimiters. {style} inserts the current card style as Typst text.
     ITEMS = (
@@ -73,7 +74,7 @@ class MainMenuState:
         self.tfr = tfr
         self.hovered = None
         self.node_time = 0.0
-        self.title = Formula(tfr, "MM forall T scr(H) tilde CC forall RR^d (Sigma)", fill="#ffffff")
+        self.title = Formula(tfr, self.TITLE_SOURCE, fill="#ffffff")
         self.labels: dict[str, Formula] = {}
         self.animation = MainMenuAnimation(tfr)
         self._update_labels()

@@ -45,7 +45,7 @@ from rewrite.quotient_builder import (
 from rewrite.recursion_selector import RecursionSelector
 from rewrite.rendering import FONT_SIZE, create_scene_target, present_overlay, render_scene
 from rewrite.rules_overlay import RulesOverlay
-from rewrite.settings import CACHE_DIR, FONT_PATH, ITALIC_FONT_PATH, WINDOW_SIZE
+from rewrite.settings import CACHE_DIR, FONT_PATH, ITALIC_FONT_PATH, SHADER_DIR, WINDOW_SIZE
 from rewrite.showcase import ShowcaseState
 from rewrite.table_overlay import CardDetail, CardSelector, TableOverlay
 
@@ -180,7 +180,7 @@ def main():
     menu_rules_target = None
     change_card = None
     # pyray requires a C null pointer to use Raylib's default vertex shader.
-    fragment_shader = str(Path(__file__).with_name("shaders") / "table_blur.fs")
+    fragment_shader = str(SHADER_DIR / "table_blur.fs")
     blur = rl.load_shader(rl.ffi.NULL, fragment_shader)  # pyright: ignore[reportArgumentType]
     try:
         while not rl.window_should_close():

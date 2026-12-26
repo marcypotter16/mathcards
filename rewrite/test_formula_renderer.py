@@ -18,6 +18,7 @@ class FormulaCacheTests(unittest.TestCase):
         self.addCleanup(self.runner.stop)
 
     def run_typst(self, command, **kwargs):
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
         self.calls.append(command)
         if command[1] == "compile":
             # Only the PNG envelope matters to the disk-cache reader.
@@ -35,6 +36,24 @@ class FormulaCacheTests(unittest.TestCase):
             self.assertEqual(future.result().png_path, first.png_path)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(first.png_path.stat().st_mtime_ns, timestamp)
+
+    def test_seed_cache_is_read_in_place_and_new_formulas_use_the_writable_cache(self):
+        seed = self.cache / "seed"
+        writable = self.cache / "player"
+        executable = self.cache / "typst" / "typst.exe"
+        with TypstFormulaRenderer(seed) as renderer:
+            fixed = renderer.queue_formula("$ x $", 360).result()
+        with TypstFormulaRenderer(writable, typst_executable=executable, seed_directory=seed) as renderer:
+            reused = renderer.queue_formula("$ x $", 360).result()
+            self.assertEqual(reused.png_path, fixed.png_path)
+            self.assertFalse(writable.exists())
+            dynamic = renderer.queue_formula("$ y $", 360).result()
+            self.assertEqual(dynamic.png_path.parent, writable)
+        self.assertEqual(len(self.calls), 2)
+        command = self.calls[-1]
+        self.assertEqual(command[0], str(executable))
+        self.assertIn("--font-path", command)
+        self.assertIn("--ignore-system-fonts", command)
 
     def test_render_options_have_distinct_cache_entries(self):
         with TypstFormulaRenderer(self.cache) as renderer:
@@ -80,6 +99,13 @@ class FormulaCacheTests(unittest.TestCase):
             self.assertFalse(result.success)
             self.assertEqual(list(self.cache.glob("*.png")), [])
             self.assertTrue(renderer.queue_formula("$ x $", 360).result().success)
+
+    def test_typst_launch_error_is_reported_as_a_failed_formula(self):
+        with TypstFormulaRenderer(self.cache) as renderer:
+            with patch("rewrite.formula_renderer.subprocess.run", side_effect=OSError("invalid handle")):
+                result = renderer.queue_formula("$ x $", 360).result()
+        self.assertFalse(result.success)
+        self.assertIn("invalid handle", result.stderr)
 
 
 if __name__ == "__main__":

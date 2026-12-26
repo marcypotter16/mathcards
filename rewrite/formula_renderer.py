@@ -7,6 +7,8 @@ from re import search
 from typing import Any, Self
 from uuid import NAMESPACE_DNS, uuid4, uuid5
 
+from rewrite.settings import ASSET_DIR, BUNDLED_TYPST, FORMULA_SEED_DIR, IS_COMPILED
+
 
 @dataclass(frozen=True)
 class FormulaResult:
@@ -26,9 +28,17 @@ class TypstFormulaRenderer:
         self,
         cache_directory: Path | str = "cache",
         padding_pt: float = 1.0,
+        *,
+        typst_executable: Path | str | None = None,
+        seed_directory: Path = FORMULA_SEED_DIR,
     ) -> None:
         self.cache_directory = Path(cache_directory)
         self.padding_pt = padding_pt
+        self.seed_directory = seed_directory
+        if typst_executable is None:
+            typst_executable = BUNDLED_TYPST if IS_COMPILED or BUNDLED_TYPST.is_file() else "typst"
+        self.typst_executable = str(typst_executable)
+        self.font_options = ["--font-path", str(ASSET_DIR / "fonts"), "--ignore-system-fonts"]
         self.executor = ThreadPoolExecutor(
             max_workers=2,
             thread_name_prefix="typst",
@@ -71,7 +81,14 @@ class TypstFormulaRenderer:
         return f"{header}{formula}{footer}"
 
     def _cached_result(self, name: str, ppi: int, source: str, query_block: str | None) -> FormulaResult | None:
-        stem = self.cache_directory / f"{name}@{ppi}ppi"
+        for directory in (self.cache_directory, self.seed_directory):
+            cached = self._read_cached(directory / f"{name}@{ppi}ppi", name, source, query_block)
+            if cached is not None:
+                return cached
+        return None
+
+    @staticmethod
+    def _read_cached(stem: Path, name: str, source: str, query_block: str | None) -> FormulaResult | None:
         png_path = stem.with_suffix(".png")
         try:
             if stem.with_suffix(".typ").read_text(encoding="utf-8") != source:
@@ -120,26 +137,29 @@ class TypstFormulaRenderer:
             # 2. Compilazione dell'immagine PNG
             process = subprocess.run(
                 [
-                    "typst",
+                    self.typst_executable,
                     "compile",
                     str(typ_path),
                     str(temporary_png),
                     "--ppi",
                     str(ppi),
+                    *self.font_options,
                 ],
                 check=False,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=30,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-        except FileNotFoundError as error:
+        except OSError as error:
             return FormulaResult(
                 name=name,
                 png_path=png_path,
                 success=False,
                 return_code=-1,
                 stdout="",
-                stderr=f"Typst was not found: {error}",
+                stderr=f"Could not start Typst: {error}",
             )
         except subprocess.TimeoutExpired as error:
             return FormulaResult(
@@ -171,15 +191,18 @@ class TypstFormulaRenderer:
                 try:
                     query_process = subprocess.run(
                         [
-                            "typst",
+                            self.typst_executable,
                             "query",
                             str(typ_path),
                             f"<{label_name}>",
+                            *self.font_options,
                         ],
                         check=False,
+                        stdin=subprocess.DEVNULL,
                         capture_output=True,
                         text=True,
                         timeout=10,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
                     if (
                         query_process.returncode == 0
